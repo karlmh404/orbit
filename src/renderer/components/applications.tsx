@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ApplicationFormPanel } from './application-form'
 import { applicationPackage } from '../../shared/application-package'
 import {
   Briefcase, Plus, Search, Play, Pencil, Trash2,
@@ -29,6 +30,7 @@ export function ApplicationsPanel({
   openAgent(): void
 }) {
   const [jobs, setJobs] = useState<JobApplication[]>([])
+  const [formJob, setFormJob] = useState<JobApplication>()
   const [documents, setDocuments] = useState<MemoryDocument[]>([])
   const [form, setForm] = useState<ApplicationInput>()
   const [query, setQuery] = useState('')
@@ -625,6 +627,18 @@ export function ApplicationsPanel({
       </>}
     </section>}
 
+    {formJob && <ApplicationFormPanel
+      key={formJob.id}
+      api={api}
+      job={formJob}
+      model={selectedModel}
+      onClose={() => setFormJob(undefined)}
+      onStarted={() => {
+        setFormJob(undefined)
+        openAgent()
+      }}
+    />}
+
     <div className="application-filters">
       <div className="memory-search">
         <Search size={16} />
@@ -670,6 +684,11 @@ export function ApplicationsPanel({
           <p>{job.company} · {job.location}</p>
           <p>{job.url}</p>
           {job.notes && <p>{job.notes}</p>}
+
+          <button disabled={busy}
+            onClick={() => setFormJob(job)}>
+            Fill application form
+          </button>
           <button disabled={busy}
             onClick={() => void openDraft(job)}>
             Prepare application

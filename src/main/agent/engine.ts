@@ -1,4 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import {
+  formFields, formLabels, parseFormObjective,
+  matchApprovedFields, sameFormOrigin,
+  type NativeFormTask,
+} from '../../shared/application-form'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AgentReply, AgentRun, RunStatus } from '../../shared/agent'
 import { terminalRun } from '../../shared/agent'
@@ -45,6 +50,8 @@ interface Dependencies {
 }
 
 interface Session {
+  formTask?: NativeFormTask
+  formOpened?: boolean
   run: AgentRun
   scope: scopeFactory
   env: AgentEnvironment
@@ -110,8 +117,12 @@ export function createAgent(deps: Dependencies) {
     session.run.endedAt = Date.now()
     session.run.durationMs = session.run.endedAt - session.run.startedAt
     session.run.result = result
-    const partial = status === 'failed' && session.research && session.run.evidence.length > 0
+    const partial = status === 'failed' && (
+      (session.research && session.run.evidence.length > 0) ||
+      (session.formTask && session.run.verified > 0)
+    )
     if (partial) session.run.result = `Verified partial results for ${session.run.verified} of ${session.run.criteria.length} criteria. ${result}`
+    session.formTask = undefined
     phase(session, partial ? 'partial' : status, session.run.result)
   }
 
@@ -335,7 +346,46 @@ export function createAgent(deps: Dependencies) {
         if (requested) research.visits.set(requested, 'read')
       }
     }
-    const permission = authorize({ tool: tool.name, args, risk: tool.risk, objective: session.run.objective,
+    const form = session.formTask
+
+    if (form) {
+      if (tool.name === 'browser.navigate') {
+        if (args.url !== form.url) {
+          throw new EndRun('Navigation was not approved for this form.')
+        }
+      } else {
+        const match = before && matchApprovedFields(
+          form.values, before.page.elements,
+        ).find(item =>
+          item.ref === args.ref &&
+          item.operation === tool.name &&
+          Object.entries(args).some(([key, value]) =>
+            key !== 'ref' && value === item.value
+          )
+        )
+
+        if (
+          !match ||
+          before?.version !== session.version ||
+          before.page.obstacle ||
+          before.page.intervention ||
+          !sameFormOrigin(url, form.url)
+        ) {
+          throw new EndRun('The form control or destination was not approved.')
+        }
+      }
+    }
+
+    const authorizationObjective = form
+      ? [
+        'Fill the approved form fields.',
+        form.url,
+        ...Object.values(form.values),
+        'Do not submit or upload anything.',
+      ].join('\\n')
+      : session.run.objective
+
+    const permission = authorize({ tool: tool.name, args, risk: tool.risk, objective: authorizationObjective,
       element: before?.version === session.version ? element : undefined, url, local: session.scope.explicitlyLocal(url) })
     if (permission.kind === 'pause') throw new PauseRun(permission.message)
     if (permission.kind === 'deny') return recover(session, signal, 'permission_denied', permission.message)
@@ -355,6 +405,11 @@ export function createAgent(deps: Dependencies) {
     }
 
     if (permission.kind === 'review') {
+      if (session.formTask) {
+        throw new EndRun(
+          'Native form preparation cannot perform an external submission.'
+        )
+      }
       const identity = JSON.stringify([tool.name, sourceURL(url), element?.label, element?.role])
       if (session.used.has(identity)) {
         return recover(session, signal, 'submission_already_attempted', 'This action was already approved and attempted. Orbit will not repeat it.')
@@ -418,6 +473,156 @@ export function createAgent(deps: Dependencies) {
       : true
   }
 
+  async function prepareNativeForm(
+    session: Session, signal: AbortSignal,
+  ) {
+    const form = session.formTask!
+    const fields = formFields.filter(field =>
+      Boolean(form.values[field])
+    )
+
+    session.run.plan = [
+      'Open the approved application page.',
+      'Match and fill approved form fields.',
+      'Verify each successful field operation.',
+      'Leave the form open for manual review.',
+    ]
+
+    session.run.criteria = fields.map(field =>
+      `Fill approved ${formLabels[field]}`
+    )
+
+    session.run.verified = 0
+
+    log(
+      session, 'state',
+      'Preparing approved fields locally without AI requests.',
+    )
+
+    if (!session.formOpened) {
+      session.formOpened = true
+
+      const opened = await action(session, {
+        kind: 'action',
+        tool: 'browser.navigate',
+        args: { url: form.url },
+      }, signal)
+
+      if (opened !== true) {
+        throw new EndRun('Could not open the approved form.')
+      }
+    }
+
+    const verified = new Set<string>()
+
+    for (const field of fields) {
+      signal.throwIfAborted()
+
+      if (!sameFormOrigin(session.env.url(), form.url)) {
+        throw new EndRun(
+          'The browser moved outside the approved website.'
+        )
+      }
+
+      const record = session.sourcePage
+
+      if (!record || record.version !== session.version) {
+        throw new EndRun('A fresh form observation is required.')
+      }
+
+      if (record.page.obstacle || record.page.intervention) {
+        throw new PauseRun(
+          'Complete the website intervention manually, then resume.'
+        )
+      }
+
+      if (session.run.actions + 2 >
+          session.run.budgets.actions) break
+
+      const match = matchApprovedFields(
+        form.values, record.page.elements,
+      ).find(item => item.field === field)
+
+      if (!match) continue
+
+      const tool = session.env.registry.get(match.operation)
+      if (!tool) continue
+
+      // Resolve the installed tool's validated argument shape.
+      const keys = match.operation === 'browser.type'
+        ? ['text', 'value']
+        : ['label', 'option', 'value']
+
+      let args: Record<string, unknown> | undefined
+
+      for (const key of keys) {
+        const candidate = {
+          ref: match.ref,
+          [key]: match.value,
+        }
+
+        const parsed = tool.schema.safeParse(candidate)
+
+        if (parsed.success) {
+          const data = parsed.data as Record<string, unknown>
+
+          if (data.ref === match.ref &&
+              data[key] === match.value) {
+            args = candidate
+            break
+          }
+        }
+      }
+
+      if (!args) continue
+
+      session.receipts = session.receipts.filter(
+        receipt => receipt.ref !== match.ref
+      )
+
+      const succeeded = await action(session, {
+        kind: 'action',
+        tool: match.operation,
+        args,
+      }, signal)
+
+      if (
+        succeeded === true &&
+        session.receipts.some(receipt =>
+          receipt.ref === match.ref &&
+          receipt.operation === match.operation
+        )
+      ) {
+        verified.add(field)
+        session.run.verified = verified.size
+
+        log(
+          session, 'verification',
+          `Browser verified entry of ${formLabels[field]}.`,
+        )
+      }
+    }
+
+    const missing = fields.filter(field =>
+      !verified.has(field)
+    )
+
+    if (missing.length) {
+      finish(
+        session, 'failed',
+        `${verified.size} field(s) verified at entry. ` +
+        `Review manually: ${missing.map(field => formLabels[field]).join(', ')}. ` +
+        'No submission was performed.',
+      )
+    } else {
+      finish(
+        session, 'completed',
+        `${verified.size} approved field(s) verified at entry. ` +
+        'Review the complete form manually. No submission was performed.',
+      )
+    }
+  }
+
   async function complete(session: Session, decision: Extract<Decision, { kind: 'complete' }>, signal: AbortSignal) {
     if (session.research) {
       const exact = decision.evidence.every(({ criterion, excerpt }) => session.run.evidence.some((item) =>
@@ -461,6 +666,11 @@ export function createAgent(deps: Dependencies) {
         session.receipts = []
         await observe(session, signal)
       }
+      if (session.formTask) {
+        await prepareNativeForm(session, signal)
+        return
+      }
+
       while (!terminalRun(session.run.status)) {
         signal.throwIfAborted()
         const decision = await nextDecision(session, signal)
@@ -682,10 +892,28 @@ export function createAgent(deps: Dependencies) {
     history: () => deps.store.history(),
     start(input: StartInput): AgentReply {
       if (disposed || (current && !terminalRun(current.run.status))) return refuse('Stop or finish the existing task before starting another.')
-      if (!deps.available(input.model)) return refuse('Connect ChatGPT and choose an available model before starting.')
-      const scope = createScope(input)
-      const run: AgentRun = { id: randomUUID(), status: 'queued', objective: clean(input.objective, 8000), model: input.model,
-        budgets: input.budgets, allowedHosts: input.allowedHosts, plan: [], criteria: [], actions: 0, modelRequests: 0, failures: 0,
+      let formTask: NativeFormTask | undefined
+
+      try {
+        formTask = parseFormObjective(input.objective)
+      } catch {
+        return refuse('Invalid approved application form data.')
+      }
+
+      if (!formTask && !deps.available(input.model)) return refuse('Connect ChatGPT and choose an available model before starting.')
+
+      const scopedInput = formTask ? {
+        ...input,
+        objective: formTask.url,
+        allowedHosts: [new URL(formTask.url).hostname],
+      } : input
+
+      const scope = createScope(scopedInput)
+      const run: AgentRun = { id: randomUUID(), status: 'queued', objective: formTask
+          ? `Prepare approved application fields at ${new URL(formTask.url).origin}. No submission.`
+          : clean(input.objective, 8000),
+        model: formTask ? 'native-form' : input.model,
+        budgets: input.budgets, allowedHosts: scopedInput.allowedHosts, plan: [], criteria: [], actions: 0, modelRequests: 0, failures: 0,
         recoveries: 0, startedAt: Date.now(), verified: 0, events: [], evidence: [] }
       const deadline = new AbortController()
       const timer = setTimeout(() => {
@@ -693,7 +921,7 @@ export function createAgent(deps: Dependencies) {
         if (current?.run.id === run.id && !current.segment) finish(current, 'failed', 'The task reached its time limit.')
       }, input.budgets.minutes * 60_000)
       timer.unref()
-      current = { run, scope, env: deps.environment(scope), deadline, timer, last: '', initialized: false,
+      current = { run, scope, formTask, env: deps.environment(scope), deadline, timer, last: '', initialized: false,
         records: [], receipts: [], failures: 0, used: new Set(), repeated: new Map(), version: 0, replans: 0 }
       try {
         log(current, 'state', 'Task queued.')
@@ -725,7 +953,7 @@ export function createAgent(deps: Dependencies) {
         session.segment.abort()
       } else {
         if (session.run.status !== 'paused' || session.segment) return refuse('This task is not ready to resume.')
-        if (!deps.available(session.run.model)) return refuse('Restore the ChatGPT connection and model before resuming.')
+        if (!session.formTask && !deps.available(session.run.model)) return refuse('Restore the ChatGPT connection and model before resuming.')
         session.intent = undefined
         session.run.pausedReason = undefined
         session.env.lock(true)
