@@ -123,11 +123,22 @@ export function createAgentEnvironment(browser: Workspace, scope: ReturnType<typ
     if (pagePolicy === 'prepare' || pagePolicy === 'toggle') scope.prepare(active()?.url ? new URL(active()!.url).origin : '')
     if (pagePolicy === 'approved') scope.allowSubmission(active()?.url ? new URL(active()!.url).origin : undefined)
     try {
-      if (name === 'browser.observe' && active()?.loading) {
-        const ready = await browser.agent.execute({ name: 'browser.wait', args: { tabId: id, until: 'load' } }, { signal })
-        if (!ready.ok) return blocked(ready.error.code, ready.error.message)
+      const call = () => browser.agent.execute({ name, args: { ...args, tabId: id } }, { signal, pagePolicy })
+      let result: Awaited<ReturnType<typeof call>>
+      for (let attempt = 0; ; attempt++) {
+        if (name === 'browser.observe') {
+          const address = active()?.url
+          const current = address && webURL(address)
+          if (current && !scope.allowsNavigation(current)) return blocked('out_of_scope', 'The document moved outside the task scope.')
+          if (active()?.loading) {
+            const ready = await browser.agent.execute({ name: 'browser.wait', args: { tabId: id, until: 'load' } }, { signal })
+            if (!ready.ok) return blocked(ready.error.code, ready.error.message)
+          }
+        }
+        result = await call()
+        if (name !== 'browser.observe' || result.ok || result.error.code !== 'stale_reference' || attempt >= 1) break
+        await delay(80, undefined, { signal })
       }
-      const result = await browser.agent.execute({ name, args: { ...args, tabId: id } }, { signal, pagePolicy })
       if (!result.ok) return blocked(result.error.code, result.error.message)
       if (pagePolicy === 'approved') {
         // Keep the one-origin allowance open for the immediate request initiated

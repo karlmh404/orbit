@@ -13,6 +13,8 @@ import { requestDecision } from './model-turn'
 import type { Decision, StartInput } from './protocol'
 import { clean, sourceURL } from './redact'
 import type { AgentEnvironment, AgentTool, ToolResult } from './registry'
+import { isSearchResults, recordFindings, researchContext, researchURL } from './research'
+import type { ResearchState } from './research'
 import type { PagePolicy } from '../browser/cdp'
 
 const failReasons = {
@@ -51,6 +53,8 @@ interface Session {
   stopReason?: string
   records: ObservationRecord[]
   receipts: FormReceipt[]
+  research?: ResearchState
+  sourcePage?: ObservationRecord
   failures: number
   last: string
   used: Set<string>
@@ -102,7 +106,9 @@ export function createAgent(deps: Dependencies) {
     session.run.endedAt = Date.now()
     session.run.durationMs = session.run.endedAt - session.run.startedAt
     session.run.result = result
-    phase(session, status, result)
+    const partial = status === 'failed' && session.research && session.run.evidence.length > 0
+    if (partial) session.run.result = `Verified partial results for ${session.run.verified} of ${session.run.criteria.length} criteria. ${result}`
+    phase(session, partial ? 'partial' : status, session.run.result)
   }
 
   async function toolCall(session: Session, tool: AgentTool, args: Record<string, unknown>, signal: AbortSignal, policy?: PagePolicy): Promise<ToolResult> {
@@ -126,14 +132,14 @@ export function createAgent(deps: Dependencies) {
         { ok: false, code: 'browser_error', message: 'The browser could not complete the operation.' }
     }
     signal.throwIfAborted()
-    if (session.env.loginRequired()) throw new PauseRun(pauseReasons.authentication)
+    if (!session.research && session.env.loginRequired()) throw new PauseRun(pauseReasons.authentication)
     if (result.ok) {
       if (!observation) session.last = clean(result.summary, 500)
       if (result.observation) {
-        if (result.observation.intervention) throw new PauseRun(pauseReasons[result.observation.intervention])
+        if (!session.research && result.observation.intervention) throw new PauseRun(pauseReasons[result.observation.intervention])
         const page = sanitizeObservation(result.observation)
         const id = (session.records.at(-1)?.id ?? 0) + 1
-        session.records.push({ id, page, version: session.version })
+        session.records.push({ id, page, version: session.version, pageKey: session.research ? researchURL(session.env.url()) : undefined, readAt: Date.now() })
         if (session.records.length > 10) session.records.shift()
         log(session, 'observation', `Observation ${id} · ${page.title || sourceURL(page.url)} · ${page.elements.length} controls.`, tool.name)
       } else {
@@ -143,14 +149,40 @@ export function createAgent(deps: Dependencies) {
     return result
   }
 
-  async function observe(session: Session, signal: AbortSignal) {
-    if (session.env.loginRequired()) throw new PauseRun(pauseReasons.authentication)
+  async function acceptObservation(session: Session, record: ObservationRecord, signal: AbortSignal, searchPage = false) {
+    const research = session.research
+    if (!research) return record
+    const key = record.pageKey ?? ''
+    if (key && (searchPage || isSearchResults(key))) research.searchPages.add(key)
+    const rejectRef = record.page.obstacle?.rejectRef
+    const origin = sourceURL(key)
+    const click = session.env.registry.get('browser.click')
+    if (origin && rejectRef && click && !record.page.intervention && !research.cookies.has(origin) &&
+        (research.searchPages.has(key) || research.reviewed.has(key)) &&
+        session.run.actions + 2 <= session.run.budgets.actions) {
+      research.cookies.add(origin)
+      const rejected = await toolCall(session, click, { ref: rejectRef }, signal, 'cookie_reject')
+      if (rejected.ok) return observe(session, signal)
+    }
+    if (key) research.visits.set(key, research.visits.get(key) === 'irrelevant' ? 'irrelevant' :
+      record.page.obstacle || record.page.intervention ? 'blocked' : 'read')
+    if (research.searchPages.has(key)) research.searchResults.add(record.id)
+    return record
+  }
+
+  async function observe(session: Session, signal: AbortSignal, searchPage = false): Promise<ObservationRecord | undefined> {
+    if (!session.research && session.env.loginRequired()) throw new PauseRun(pauseReasons.authentication)
     if (!session.env.url()) return
     const tool = session.env.registry.get('browser.observe')
     if (!tool) throw new EndRun('The browser observation tool is unavailable.')
     const result = await toolCall(session, tool, {}, signal, 'observe')
-    if (result.ok && result.observation) return session.records.at(-1)
+    if (result.ok && result.observation) {
+      const record = session.records.at(-1)!
+      session.sourcePage = record
+      return acceptObservation(session, record, signal, searchPage)
+    }
     if (!result.ok) {
+      session.sourcePage = undefined
       session.last = result.message
       log(session, 'error', clean(result.message, 240), tool.name, result.code)
     }
@@ -183,7 +215,7 @@ export function createAgent(deps: Dependencies) {
     run.modelRequests++
     emit(session)
     const turn = await requestDecision(deps.provider, run.model,
-      modelContext(run, session.env.registry, session.records, session.last, !run.criteria.length, session.receipts), signal)
+      modelContext(run, session.env.registry, session.records, session.last, !run.criteria.length, session.receipts, session.research && researchContext(run, session.research)), signal)
     if (turn.kind === 'decision') return turn.decision
     if (turn.kind === 'invalid') return
     if (turn.kind === 'authentication' || !deps.available(run.model)) {
@@ -221,6 +253,48 @@ export function createAgent(deps: Dependencies) {
     const before = session.records.at(-1)
     const element = before?.page.elements.find(({ ref }) => ref === args.ref)
     const url = session.env.url()
+    const research = session.research
+    const navigation = tool.name === 'browser.navigate' || tool.name === 'browser.search'
+    if (research) {
+      const current = session.sourcePage
+      const activeURL = researchURL(url)
+      if (tool.name === 'browser.observe' && current?.pageKey === activeURL && current.version === session.version &&
+          !current.page.obstacle && !current.page.intervention && Date.now() - (current.readAt ?? 0) < 5000) {
+        session.last = `Observation ${current.id} is still recent. Review its evidence or move to an unread source.`
+        return
+      }
+      const searchPage = current && research.searchResults.has(current.id)
+      if (tool.name === 'browser.click' && searchPage && args.ref &&
+          current.page.elements.some(({ ref, interaction }) => ref === args.ref && interaction === 'link')) {
+        const target = current.page.elements.find(({ ref }) => ref === args.ref)?.destination
+        const direct = target && researchURL(target)
+        if (direct && new URL(direct).origin !== sourceURL(url)) {
+          return action(session, { kind: 'action', tool: 'browser.navigate', args: { url: direct } }, signal)
+        }
+      }
+      if (!navigation && !['browser.observe', 'browser.scroll'].includes(tool.name)) {
+        return recover(session, signal, 'research_read_only', 'Research uses searches, direct sources, reads and scrolling. Leave this control alone.', false, tool.name)
+      }
+      if (tool.name === 'browser.scroll' && (!current || research.visits.get(activeURL) === 'blocked' ||
+          research.visits.get(activeURL) === 'irrelevant' || (!searchPage && !research.reviewed.has(current.pageKey ?? '')))) {
+        return recover(session, signal, 'review_source', 'Review page relevance before interacting, or move to another source.', false, tool.name)
+      }
+      if (navigation && session.run.actions + 2 > session.run.budgets.actions) {
+        throw new EndRun('The remaining action budget cannot load and verify another source.')
+      }
+      if (tool.name === 'browser.search') {
+        const query = String(args.query).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
+        if (research.searches.has(query)) return recover(session, signal, 'duplicate_search', 'That query was attempted. Change the terms or visit a direct source.', false, tool.name)
+        research.searches.add(query)
+      }
+      if (tool.name === 'browser.navigate') {
+        const requested = researchURL(String(args.url))
+        if (research.visits.has(requested)) {
+          return recover(session, signal, 'visited_source', 'That source was already attempted. Choose an unread source.', false, tool.name)
+        }
+        if (requested) research.visits.set(requested, 'read')
+      }
+    }
     const permission = authorize({ tool: tool.name, args, risk: tool.risk, objective: session.run.objective,
       element: before?.version === session.version ? element : undefined, url, local: session.scope.explicitlyLocal(url) })
     if (permission.kind === 'pause') throw new PauseRun(permission.message)
@@ -265,7 +339,13 @@ export function createAgent(deps: Dependencies) {
       session.lastMutation = { url: before.page.url, baseline: before.page.text }
     }
     const result = await toolCall(session, tool, args, signal, permission.pagePolicy)
-    if (!result.ok) return recover(session, signal, result.code, clean(result.message, 240), true, tool.name)
+    if (!result.ok) {
+      if (research && navigation) {
+        const destination = researchURL(String(args.url ?? ''))
+        if (destination) research.visits.set(destination, 'failed')
+      }
+      return recover(session, signal, result.code, clean(result.message, 240), !research || !navigation, tool.name)
+    }
     if (element && result.formState && (tool.name === 'browser.type' || tool.name === 'browser.select')) {
       session.receipts = session.receipts.filter(({ ref }) => ref !== element.ref)
       session.receipts.push({ ref: element.ref, control: element.label, operation: tool.name,
@@ -273,7 +353,13 @@ export function createAgent(deps: Dependencies) {
       session.receipts = session.receipts.slice(-12)
     }
     const after = result.observation ? session.records.at(-1) :
-      tool.name === 'browser.list_tabs' ? undefined : await observe(session, signal)
+      tool.name === 'browser.list_tabs' ? undefined : await observe(session, signal, tool.name === 'browser.search')
+    if (research && tool.name === 'browser.search') {
+      const resultsURL = researchURL(session.env.url())
+      if (resultsURL) research.searchPages.add(resultsURL)
+      if (after) research.searchResults.add(after.id)
+    }
+    if (research && after && before && research.searchResults.has(before.id) && !navigation) research.searchResults.add(after.id)
     const pageChanged = after && fingerprint(after) !== fingerprint(before)
     if (formPreparation && result.formState?.changed === false && !pageChanged) {
       const repeats = (session.repeated.get(signature) ?? 0) + 1
@@ -289,6 +375,18 @@ export function createAgent(deps: Dependencies) {
   }
 
   async function complete(session: Session, decision: Extract<Decision, { kind: 'complete' }>, signal: AbortSignal) {
+    if (session.research) {
+      const exact = decision.evidence.every(({ criterion, excerpt }) => session.run.evidence.some((item) =>
+        item.criterion === session.run.criteria[criterion - 1] && item.excerpt === excerpt))
+      const required = requiredExcerpts(session.run.objective)
+      if (!exact || session.run.verified !== session.run.criteria.length ||
+          new Set(decision.evidence.map(({ criterion }) => criterion)).size !== session.run.criteria.length ||
+          required.some((phrase) => !session.run.evidence.some(({ excerpt }) => excerpt.includes(phrase)))) {
+        return recover(session, signal, 'verification_failed', 'Save verified source evidence for each criterion before completing.', false)
+      }
+      finish(session, 'completed', 'Research completed with verified source evidence.')
+      return
+    }
     const nominated = session.records.slice()
     const latest = await observe(session, signal)
     const evidence = verifyEvidence(session.run.criteria, decision.evidence, nominated, latest)
@@ -337,6 +435,8 @@ export function createAgent(deps: Dependencies) {
               await recover(session, signal, 'criteria_changed', 'Completion criteria are fixed after planning.')
               break
             }
+            if (decision.research) session.research = { searches: new Set(), visits: new Map(),
+              cookies: new Set(), searchResults: new Set(), searchPages: new Set(), reviewed: new Set() }
             session.run.plan = decision.steps.map((step) => clean(step, 180))
             session.run.criteria = decision.criteria.map((criterion) => clean(criterion, 180))
             log(session, 'state', 'Plan and completion criteria established.')
@@ -349,6 +449,56 @@ export function createAgent(deps: Dependencies) {
             session.run.plan = decision.steps.map((step) => clean(step, 180))
             log(session, 'state', 'Updated the task plan.')
             break
+          case 'sources': {
+            if (!session.research) {
+              await recover(session, signal, 'research_only', 'Source batching is available for read-only research.', false)
+              break
+            }
+            const allotment = Math.max(1, Math.floor((session.run.budgets.actions - session.run.actions) /
+              (2 * Math.max(1, session.run.criteria.length - session.run.verified))))
+            const unique = [...new Set(decision.urls.map(researchURL).filter(Boolean))]
+              .filter((url) => !session.research!.visits.has(url))
+            if (!unique.length) {
+              await recover(session, signal, 'visited_source', 'Choose a new direct source or search query.', false)
+              break
+            }
+            if (session.run.actions + 2 > session.run.budgets.actions) {
+              throw new EndRun('The remaining action budget cannot load and verify another source.')
+            }
+            for (const url of unique.slice(0, allotment)) {
+              if (session.run.actions + 2 > session.run.budgets.actions) break
+              await action(session, { kind: 'action', tool: 'browser.navigate', args: { url } }, signal)
+            }
+            if (session.run.actions + 2 > session.run.budgets.actions) session.last = 'Review the collected observations now; the budget cannot load another source.'
+            break
+          }
+          case 'review': {
+            const research = session.research
+            const record = session.records.find(({ id }) => id === decision.observation)
+            if (!research || !record || research.searchResults.has(record.id) ||
+                ((record.page.obstacle || record.page.intervention) && decision.findings.length > 0)) {
+              await recover(session, signal, 'invalid_source', 'Use an available, unobstructed direct source for findings.', false)
+              break
+            }
+            if (decision.relevance === 'irrelevant') {
+              if (record.pageKey) research.visits.set(record.pageKey, 'irrelevant')
+              session.last = 'Source marked irrelevant. Try another site or a different query.'
+              break
+            }
+            if (record.pageKey) research.reviewed.add(record.pageKey)
+            if (record === session.sourcePage && record.page.obstacle?.kind === 'cookie') {
+              await acceptObservation(session, record, signal)
+              break
+            }
+            const added = recordFindings(session.run, record, decision.findings)
+            if (added) {
+              session.failures = 0
+              log(session, 'verification', `Saved ${added} finding(s) with exact source evidence.`)
+            } else if (decision.findings.length) {
+              await recover(session, signal, 'unverified_excerpt', 'No new finding matched the observed source text.', false)
+            }
+            break
+          }
           case 'action': await action(session, decision, signal); break
           case 'complete': await complete(session, decision, signal); break
           case 'pause': throw new PauseRun(pauseReasons[decision.reason])

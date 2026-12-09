@@ -18,6 +18,7 @@ export function historyRecord(run: AgentRun): AgentHistory {
     durationMs: run.durationMs, actions: run.actions, modelRequests: run.modelRequests,
     failures: run.failures, recoveries: run.recoveries, verified: run.verified,
     result: run.status === 'completed' ? 'Task completed with verified browser evidence.' :
+      run.status === 'partial' ? 'Task ended with verified partial findings.' :
       run.status === 'cancelled' ? 'The task was stopped.' :
       run.status === 'failed' ? 'Task ended before completion could be verified.' : undefined,
     events: run.events.map(({ id, at, kind, tool, code }) => ({

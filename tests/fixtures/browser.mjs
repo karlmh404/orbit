@@ -49,6 +49,14 @@ export async function startFixture(port = 0) {
       case '/':
         response.end(landing)
         break
+      case '/research':
+        response.end(`<!doctype html><title>Public bulletin</title><h1>Public bulletin</h1>
+          <div role="dialog" aria-modal="true" id="cookie-dialog">
+            <h2>Cookie preferences</h2><p>We use cookies.</p>
+            <button onclick="document.body.textContent='Unexpected acceptance'">Accept all</button>
+            <button onclick="this.parentElement.remove()">Reject all</button>
+          </div><p>The public bulletin was published on 4 April.</p>`)
+        break
       case '/next':
         response.end('<!doctype html><title>Fixture Next</title><h1>Fixture Next</h1><a href="/">Return to fixture</a>')
         break

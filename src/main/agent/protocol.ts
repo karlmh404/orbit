@@ -21,9 +21,14 @@ export const commandSchema = z.discriminatedUnion('action', [
 ])
 
 export const decisionSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('plan'), steps: z.array(text(180)).min(1).max(8), criteria: z.array(text(180)).min(1).max(5) }),
+  z.strictObject({ kind: z.literal('plan'), research: z.boolean().optional(), steps: z.array(text(180)).min(1).max(8), criteria: z.array(text(180)).min(1).max(5) }),
   z.strictObject({ kind: z.literal('replan'), steps: z.array(text(180)).min(1).max(8) }),
   z.strictObject({ kind: z.literal('action'), tool: text(80), args: z.record(z.string(), z.unknown()) }),
+  z.strictObject({ kind: z.literal('sources'), urls: z.array(text(2048)).min(1).max(3) }),
+  z.strictObject({ kind: z.literal('review'), observation: z.number().int().min(1),
+    relevance: z.enum(['relevant', 'irrelevant']), findings: z.array(z.strictObject({
+      criterion: z.number().int().min(1).max(5), excerpt: text(440),
+    })).max(4) }),
   z.strictObject({ kind: z.literal('complete'), evidence: z.array(z.strictObject({
     criterion: z.number().int().min(1).max(5), observation: z.number().int().min(1), excerpt: text(440),
   })).min(1).max(5) }),

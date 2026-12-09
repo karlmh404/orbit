@@ -6,7 +6,7 @@ import type { AccountState } from '../../shared/orbit'
 
 const labels: Record<AgentRun['status'], string> = {
   queued: 'Queued', planning: 'Planning', running: 'Running', observing: 'Observing', recovering: 'Recovering',
-  paused: 'Paused', awaiting_approval: 'Review required', completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled',
+  paused: 'Paused', awaiting_approval: 'Review required', completed: 'Completed', partial: 'Partial result', failed: 'Failed', cancelled: 'Cancelled',
 }
 
 export function useAgent(api: AgentAPI) {

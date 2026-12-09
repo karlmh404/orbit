@@ -33,6 +33,7 @@ export interface BrowserElement {
   options?: string[]
   interaction?: BrowserInteraction
   preparationMatches?: boolean
+  destination?: string
 }
 
 export interface Observation {
@@ -42,6 +43,7 @@ export interface Observation {
   elements: BrowserElement[]
   truncated: boolean
   position?: { x: number; y: number }
+  obstacle?: { kind: 'cookie' | 'overlay'; rejectRef?: string }
   intervention?: 'authentication' | 'captcha'
 }
 

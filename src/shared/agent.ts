@@ -1,6 +1,6 @@
 export type RunStatus = 'queued' | 'planning' | 'running' | 'observing' | 'recovering' | 'paused' |
-  'awaiting_approval' | 'completed' | 'failed' | 'cancelled'
-export const terminalRun = (status: RunStatus) => ['completed', 'failed', 'cancelled'].includes(status)
+  'awaiting_approval' | 'completed' | 'partial' | 'failed' | 'cancelled'
+export const terminalRun = (status: RunStatus) => ['completed', 'partial', 'failed', 'cancelled'].includes(status)
 export type AgentRisk = 'read_only' | 'reversible' | 'sensitive' | 'submission' | 'irreversible'
 
 export interface AgentBudgets { actions: number; minutes: number; recoveries: number }

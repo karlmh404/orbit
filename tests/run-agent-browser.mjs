@@ -8,6 +8,7 @@ import { startFixture } from './fixtures/browser.mjs'
 
 const root = await mkdtemp(join(tmpdir(), 'orbit-agent-fixture-'))
 let fixture
+let researchFixture
 try {
   if (process.argv.includes('--existing-fixture')) {
     const response = await fetch('http://127.0.0.1:4179/', { signal: AbortSignal.timeout(2000), redirect: 'error' })
@@ -17,6 +18,7 @@ try {
   } else {
     fixture = await startFixture(4179)
   }
+  researchFixture = await startFixture()
   await build({
     configFile: false,
     publicDir: false,
@@ -31,7 +33,7 @@ try {
     ? 'node_modules/electron/dist/electron' : '/usr/bin/electron42')
   const result = await new Promise((resolve, reject) => {
     const child = spawn(executable, [root], {
-      env: { ...process.env, ORBIT_TEST_PROFILE: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root, XDG_DATA_HOME: root },
+      env: { ...process.env, ORBIT_TEST_PROFILE: root, ORBIT_RESEARCH_FIXTURE: researchFixture.url, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root, XDG_DATA_HOME: root },
       stdio: 'inherit',
     })
     const timer = setTimeout(() => child.kill('SIGTERM'), 38_000)
@@ -40,6 +42,6 @@ try {
   })
   process.exitCode = result
 } finally {
-  await fixture?.close()
+  await Promise.all([fixture?.close(), researchFixture?.close()])
   await rm(root, { force: true, recursive: true, maxRetries: 3 })
 }

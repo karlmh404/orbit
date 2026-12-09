@@ -4,7 +4,7 @@ import { BrowserFault } from './errors'
 import { createPageWorld } from './page-world'
 import type { Tab } from './tabs'
 
-export type PagePolicy = 'observe' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved'
+export type PagePolicy = 'observe' | 'cookie_reject' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved'
 
 interface World { revision: number; objectId: string }
 const worlds = new WeakMap<Tab, World>()

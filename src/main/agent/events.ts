@@ -1,14 +1,14 @@
 import type { AgentEvent, AgentRun, RunStatus } from '../../shared/agent'
 
 const allowed: Record<RunStatus, RunStatus[]> = {
-  queued: ['planning', 'cancelled', 'failed', 'paused'],
-  planning: ['observing', 'running', 'recovering', 'paused', 'awaiting_approval', 'cancelled', 'failed'],
-  running: ['observing', 'planning', 'recovering', 'paused', 'cancelled', 'failed'],
-  observing: ['planning', 'running', 'recovering', 'completed', 'paused', 'cancelled', 'failed'],
-  recovering: ['observing', 'planning', 'paused', 'cancelled', 'failed'],
-  paused: ['observing', 'planning', 'cancelled', 'failed'],
-  awaiting_approval: ['running', 'observing', 'recovering', 'paused', 'cancelled', 'failed'],
-  completed: [], failed: [], cancelled: [],
+  queued: ['planning', 'cancelled', 'partial', 'failed', 'paused'],
+  planning: ['completed', 'observing', 'running', 'recovering', 'paused', 'awaiting_approval', 'cancelled', 'partial', 'failed'],
+  running: ['observing', 'planning', 'recovering', 'paused', 'cancelled', 'partial', 'failed'],
+  observing: ['planning', 'running', 'recovering', 'completed', 'paused', 'cancelled', 'partial', 'failed'],
+  recovering: ['observing', 'planning', 'paused', 'cancelled', 'partial', 'failed'],
+  paused: ['observing', 'planning', 'cancelled', 'partial', 'failed'],
+  awaiting_approval: ['running', 'observing', 'recovering', 'paused', 'cancelled', 'partial', 'failed'],
+  completed: [], partial: [], failed: [], cancelled: [],
 }
 
 export function transition(run: AgentRun, to: RunStatus) {

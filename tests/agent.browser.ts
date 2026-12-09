@@ -110,6 +110,29 @@ async function run(profile: string) {
     const denied = await scoped.registry.get('browser.observe')?.execute({}, signal, 'observe')
     assert.deepEqual(denied && !denied.ok && denied.code, 'out_of_scope')
     scoped.lock(false)
+
+    const researchURL = new URL('research', process.env.ORBIT_RESEARCH_FIXTURE).href
+    const research = createAgentEnvironment(browser, createScope(startSchema.parse({
+      objective: `Read the bulletin at ${researchURL}.`, model: 'fixture-test-provider',
+    })))
+    const researchSignal = AbortSignal.timeout(10_000)
+    research.lock(true)
+    await research.initialize(researchSignal)
+    const navigate = research.registry.get('browser.navigate')!
+    const observe = research.registry.get('browser.observe')!
+    const click = research.registry.get('browser.click')!
+    assert.equal((await navigate.execute({ url: researchURL }, researchSignal)).ok, true)
+    const obstructed = await observe.execute({}, researchSignal, 'observe')
+    assert.ok(obstructed.ok && obstructed.observation?.obstacle?.rejectRef)
+    const acceptance = obstructed.observation.elements.find(({ label }) => label === 'Accept all')
+    assert.ok(acceptance)
+    assert.equal((await click.execute({ ref: acceptance.ref }, researchSignal, 'cookie_reject')).ok, false)
+    assert.equal((await click.execute({ ref: obstructed.observation.obstacle.rejectRef }, researchSignal, 'cookie_reject')).ok, true)
+    const bulletin = await observe.execute({}, researchSignal, 'observe')
+    assert.ok(bulletin.ok && bulletin.observation?.text.includes('The public bulletin was published on 4 April.'))
+    assert.equal(bulletin.observation?.obstacle, undefined)
+    research.lock(false)
+    console.log('PASS real Chromium cookie rejection; the same policy refuses acceptance')
     console.log('PASS autonomous engine + real Chromium fixture + verified page evidence + persistent history')
     clearTimeout(timeout)
     browser.dispose()

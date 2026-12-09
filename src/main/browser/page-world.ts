@@ -84,6 +84,18 @@ export function createPageWorld(prefix: string) {
     return `${prefix}:${id}`
   }
 
+  function cookieContainer() {
+    return [...document.querySelectorAll('dialog[open],[role=dialog],[aria-modal=true],[id*="cookie" i],[id*="consent" i]')].slice(0, 60)
+      .find((node) => eligible(node) && /\b(?:cookies?|tracking|consent)\b/i.test(label(node) + ' ' + labelText(node)) &&
+        !!node.querySelector('button,[role=button],input[type=button]'))
+  }
+
+  function rejectsCookies(element: Element, dialog: Element | undefined) {
+    return !!dialog?.contains(element) && element instanceof HTMLButtonElement && !element.form &&
+      !disabled(element) && eligible(element) &&
+      /^(?:reject all(?: cookies)?|decline all(?: cookies)?|necessary cookies only|only necessary cookies|use necessary cookies only|accept only necessary cookies|reject non-essential cookies|essential cookies only)$/i.test(label(element))
+  }
+
   function observe(agent: boolean) {
     const intervention = [...document.querySelectorAll('iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="challenges.cloudflare"],[data-sitekey]')]
       .slice(0, 20).some(eligible) ? 'captcha' :
@@ -92,6 +104,12 @@ export function createPageWorld(prefix: string) {
     if (agent && intervention) {
       return { title: '', url: location.origin, text: '', elements: [], truncated: false, intervention }
     }
+    const cookie = agent ? cookieContainer() : undefined
+    const reject = cookie && [...cookie.querySelectorAll('button')].slice(0, 30)
+      .find((button) => rejectsCookies(button, cookie))
+    const modal = agent && [...document.querySelectorAll('dialog[open],[aria-modal=true]')].slice(0, 20).some(eligible)
+    const obstacle = cookie ? { kind: 'cookie', rejectRef: reject ? reference(reject) : undefined } :
+      modal ? { kind: 'overlay' } : undefined
     const elements = []
     const root = document.body ?? document.documentElement
     let truncated = false
@@ -111,7 +129,9 @@ export function createPageWorld(prefix: string) {
           if (count < node.options.length) truncated = true
         }
         elements.push({ ref: reference(node), role: role(node), label: label(node), disabled: disabled(node),
-          options, interaction: interaction(node), preparationMatches: agent ? prepared.get(node)?.() : undefined })
+          options, interaction: interaction(node),
+          destination: agent && node instanceof HTMLAnchorElement && interaction(node) === 'link' ? node.href.slice(0, 2048) : undefined,
+          preparationMatches: agent ? prepared.get(node)?.() : undefined })
       }
       if (node.nodeType === Node.TEXT_NODE && text.length < 4000) {
         const parent = node.parentElement
@@ -121,13 +141,13 @@ export function createPageWorld(prefix: string) {
       }
     }
     return { title: document.title.slice(0, 180), url: location.href.slice(0, 8192),
-      text: text.slice(0, 4000), elements, intervention, position: { x: scrollX, y: scrollY }, truncated: truncated || text.length >= 4000 }
+      text: text.slice(0, 4000), elements, intervention, obstacle, position: { x: scrollX, y: scrollY }, truncated: truncated || text.length >= 4000 }
   }
 
   const fail = (code: string, message: string) => ({ ok: false, error: { code, message } })
   const ok = (value: unknown) => ({ ok: true, value })
 
-  function run(action: string, payload: { ref?: string; text?: string; label?: string; x?: number; y?: number; agent?: 'observe' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved' }, deadline: number) {
+  function run(action: string, payload: { ref?: string; text?: string; label?: string; x?: number; y?: number; agent?: 'observe' | 'cookie_reject' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved' }, deadline: number) {
     if (Date.now() >= deadline) return fail('timeout', 'The browser operation timed out.')
     if (action === 'observe') return ok(observe(payload.agent === 'observe'))
     if (action === 'scroll') {
@@ -147,7 +167,7 @@ export function createPageWorld(prefix: string) {
       const fixture = location.origin === 'http://127.0.0.1:4179' && location.pathname === '/' &&
         element instanceof HTMLButtonElement && !element.form && label(element) === 'Apply locally'
       const permitted = action === 'click'
-        ? current !== 'restricted' && (payload.agent === 'approved' ||
+        ? current !== 'restricted' && (payload.agent === 'approved' || (payload.agent === 'cookie_reject' && rejectsCookies(element, cookieContainer())) ||
           (payload.agent === 'link' && current === 'link') || (payload.agent === 'toggle' && current === 'toggle') || (payload.agent === 'fixture' && fixture))
         : payload.agent === 'prepare' && current === 'prepare'
       if (!permitted) return fail('not_interactive', 'The element no longer meets the approved interaction policy.')

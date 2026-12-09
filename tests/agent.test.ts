@@ -29,17 +29,17 @@ const click = action('browser.click', { ref: makeRef(3) })
 const verify = (observation = 4, excerpt = success) => ({ kind: 'complete', evidence: [{ criterion: 1, observation, excerpt }] })
 type Turn = object | string | ((signal: AbortSignal, messages: ModelMessage[]) => Promise<object>)
 
-function setup(turns: Turn[], execute?: (name: BrowserCommand, count: number) => ToolResult | undefined) {
+function setup(turns: Turn[], execute?: (name: BrowserCommand, count: number, args: unknown, web: { url: string; set(url: string): void }) => ToolResult | undefined) {
   let url = ''
   let text = 'Orbit local fixture'
   let entries = fields
   const trail: string[] = []
   const locked: boolean[] = []
   const snapshots: AgentRun[] = []
-  const tools = ['browser.navigate', 'browser.observe', 'browser.type', 'browser.select', 'browser.click'] as const
+  const tools = ['browser.navigate', 'browser.observe', 'browser.type', 'browser.select', 'browser.click', 'browser.search'] as const
   const runTool = vi.fn(async (name: BrowserCommand, _args: unknown, _signal: AbortSignal, _policy: unknown): Promise<ToolResult> => {
     trail.push(name)
-    const result = execute?.(name, trail.filter((event) => event === name).length)
+    const result = execute?.(name, trail.filter((event) => event === name).length, _args, { url, set(value) { url = value } })
     if (result) return result
     if (name === 'browser.navigate') url = fixture
     if (name === 'browser.click') text = success
@@ -307,4 +307,67 @@ it('still stops a planner that keeps requesting a field state already confirmed 
   expect(run.status).toBe('failed')
   expect(run.events).toContainEqual(expect.objectContaining({ tool: 'browser.type', code: 'repeated_action' }))
   expect(test.trail.filter((name) => name === 'browser.type')).toHaveLength(3)
+})
+
+it('skips repeated searches and irrelevant URLs, saves exact findings and returns partial at the action limit', async () => {
+  const relevant = 'https://public.test/reports/current'
+  const irrelevant = 'https://public.test/about'
+  const resultPage = 'https://search.test/?q=publication'
+  const excerpt = 'The report was published on 4 April.'
+  const researchPlan = { ...plan, research: true, criteria: ['Publication date', 'Review date'] }
+  const test = setup([
+    researchPlan, action('browser.search', { query: 'publication' }),
+    action('browser.search', { query: ' Publication ' }),
+    { kind: 'sources', urls: [irrelevant, relevant] },
+    { kind: 'review', observation: 2, relevance: 'irrelevant', findings: [] },
+    action('browser.navigate', { url: irrelevant }),
+    { kind: 'sources', urls: [relevant] },
+    { kind: 'review', observation: 3, relevance: 'relevant', findings: [
+      { criterion: 1, excerpt }, { criterion: 2, excerpt: 'Invented review date' },
+    ] },
+    action('browser.search', { query: 'review date' }),
+  ], (name, _count, args, web) => {
+    if (name === 'browser.search') web.set(resultPage)
+    if (name === 'browser.navigate') web.set((args as { url: string }).url)
+    if (name === 'browser.observe') return {
+      ok: true, summary: 'Observed', observation: { url: web.url, title: 'Source',
+        text: web.url === relevant ? excerpt : 'General information and links', elements: [], truncated: false },
+    }
+    return { ok: true, summary: 'Navigated' }
+  })
+  test.start({ budget: 6, task: 'Research publication and review dates.' })
+  const run = await test.finished()
+  expect(run.status).toBe('partial')
+  expect(run.evidence).toEqual([{ criterion: 'Publication date', excerpt, source: relevant }])
+  expect(run.verified).toBe(1)
+  expect(test.trail.filter((tool) => tool === 'browser.search')).toHaveLength(1)
+  expect(test.trail.filter((tool) => tool === 'browser.navigate')).toHaveLength(2)
+  expect(run.events).toContainEqual(expect.objectContaining({ code: 'visited_source' }))
+})
+
+it('rejects cookie consent once and continues past CAPTCHA without attempting a bypass', async () => {
+  const page = 'https://public.test/notice'
+  const blocked = 'https://blocked.test/'
+  const excerpt = 'The public notice was published today.'
+  let rejected = false
+  const test = setup([
+    { ...plan, research: true, criteria: ['Publication'] },
+    { kind: 'sources', urls: [blocked, page] },
+    { kind: 'review', observation: 2, relevance: 'relevant', findings: [] },
+    { kind: 'review', observation: 3, relevance: 'relevant', findings: [{ criterion: 1, excerpt }] },
+    verify(3, excerpt),
+  ], (name, _count, args, web) => {
+    if (name === 'browser.navigate') web.set((args as { url: string }).url)
+    if (name === 'browser.click') rejected = true
+    if (name === 'browser.observe') return {
+      ok: true, summary: 'Observed', observation: { url: web.url, title: 'Notice', text: rejected ? excerpt : '',
+        elements: [], truncated: false, ...(web.url === blocked ? { intervention: 'captcha' as const } :
+          rejected ? {} : { obstacle: { kind: 'cookie' as const, rejectRef: makeRef(3) } }) },
+    }
+    return { ok: true, summary: 'Action finished' }
+  })
+  test.start({ task: 'Research the publication.' })
+  expect((await test.finished()).status).toBe('completed')
+  expect(test.trail).toEqual(['browser.navigate', 'browser.observe', 'browser.navigate', 'browser.observe', 'browser.click', 'browser.observe'])
+  expect(test.runTool.mock.calls.find(([tool]) => tool === 'browser.click')?.[3]).toBe('cookie_reject')
 })
