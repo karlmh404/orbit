@@ -5,6 +5,8 @@ import type { AccountState, OrbitAPI } from '../../shared/orbit'
 import type { BrowserCall, BrowserControl, BrowserResult, BrowserShortcut, BrowserState } from '../../shared/browser'
 import { BrowserPane } from './browser'
 import { MemoryPanel } from './memory'
+import { ApplicationsPanel } from './applications'
+import { Briefcase } from 'lucide-react'
 import { IconButton } from './icon-button'
 import { Settings } from './settings'
 
@@ -12,6 +14,7 @@ const sections = [
   { id: 'workspace', label: 'Workspace', icon: Globe2 },
   { id: 'tasks', label: 'Tasks', icon: ListTodo },
   { id: 'memory', label: 'Memory', icon: BookOpen },
+  { id: 'applications', label: 'Applications', icon: Briefcase },
   { id: 'history', label: 'History', icon: History },
   { id: 'settings', label: 'Settings', icon: Settings2 },
 ] as const
@@ -139,6 +142,8 @@ export function Workspace({ api, account, section, selectSection, settings, chat
           <button className="secondary" onClick={openAgent}>{taskId ? 'Open current task' : 'Open Agent'}</button>
         </main>}
         {section === 'memory' && <MemoryPanel api={api.memory} />}
+        {section === 'applications' &&
+          <ApplicationsPanel api={api} account={account} openAgent={openAgent} />}
         <div ref={grid} className={`workspace-grid ${view}`} hidden={section !== 'workspace'}
           style={{ '--chat-width': `${chatWidth}px` } as CSSProperties}>
           <BrowserPane api={api.browser} state={state} visible={browserVisible} resizing={resizing} addressRef={address} notice={notice} control={control} execute={execute} />

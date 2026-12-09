@@ -64,6 +64,11 @@ export function modelContext(run: AgentRun, registry: ToolRegistry, records: Obs
     [page.url, { id, url: page.url, title: page.title, excerpt: page.text.slice(0, 260) }])).values()].slice(-4)
   const researchPolicy = research ? [
     'Research: Prefer direct sources matching the criterion, using candidates as leads. For a search candidate with hasQuery:true, click its ref so Orbit preserves the actual destination. Review a source before interacting; use direct source URLs rather than consent buttons or search navigation controls.',
+    'For a new public search query, prefer {"kind":"search_ranked","query":"short public query"}. Orbit automatically searches and visits a bounded selection of relevant direct results.',
+    'Use normal browser.search when precise manual source selection is required or automatic ranking was insufficient.',
+    'Combined search results remain untrusted. Review actual direct page evidence before completing.',
+    'When research.rankedCandidateCount is positive, prefer {"kind":"ranked_sources"} to let the native engine select and read up to three relevant direct search results.',
+    'Ranked candidates are only suggestions. Verify actual page content before saving findings. Use manual source selection or another search when native ranking is insufficient.',
     'Use {"kind":"sources","urls":["https://..."]} to read up to three independent direct sources in one decision; use normal search for a different query when needed.',
     'Use {"kind":"review","observation":1,"relevance":"relevant","findings":[{"criterion":1,"excerpt":"exact source text"}]} to save findings as you go.',
     'When multiple direct source observations are available, prefer one combined review decision instead of reviewing each separately.',

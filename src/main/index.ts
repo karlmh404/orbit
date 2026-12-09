@@ -1,3 +1,4 @@
+import { registerApplicationsIpc } from './applications/ipc'
 import { retrieveTaskMemory } from './memory/retrieval'
 import { registerMemoryIpc } from './memory/ipc'
 import { app, BrowserWindow, ipcMain, Menu, safeStorage, shell } from 'electron'
@@ -124,6 +125,10 @@ async function start() {
   registerAgentIpc(handle, agent)
   const closeMemory = registerMemoryIpc(handle, app.getPath('userData'))
   app.on('before-quit', closeMemory)
+  const closeApplications = registerApplicationsIpc(
+    handle, app.getPath('userData')
+  )
+  app.on('before-quit', closeApplications)
   window.on('close', agent.dispose)
   contents.on('render-process-gone', () => {
     const task = agent.snapshot()

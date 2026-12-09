@@ -1,3 +1,4 @@
+import type { ApplicationsAPI } from './applications'
 import type { MemoryAPI } from './memory'
 import type { AgentAPI } from './agent'
 import type { BrowserAPI } from './browser'
@@ -44,6 +45,7 @@ export interface OrbitAPI {
   browser: BrowserAPI
   agent: AgentAPI
   memory: MemoryAPI
+  applications: ApplicationsAPI
   state(): Promise<AccountState>
   signIn(): Promise<void>
   cancelSignIn(): Promise<void>

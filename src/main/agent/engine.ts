@@ -15,6 +15,8 @@ import { clean, sourceURL } from './redact'
 import type { AgentEnvironment, AgentTool, ToolResult } from './registry'
 import { isSearchResults, recordFindings, researchContext, researchURL } from './research'
 import type { ResearchState } from './research'
+import { rankSearchCandidates } from './research-candidates'
+import { searchThenVisitRanked } from './research-flow'
 import type { PagePolicy } from '../browser/cdp'
 
 const failReasons = {
@@ -207,6 +209,38 @@ export function createAgent(deps: Dependencies) {
     session.last = message
   }
 
+  function rankedSourceURLs(session: Session): string[] {
+    const research = session.research
+    const record = session.sourcePage
+
+    if (
+      !research ||
+      !record ||
+      !research.searchResults.has(record.id) ||
+      record.version !== session.version ||
+      record.pageKey !== researchURL(session.env.url()) ||
+      record.page.obstacle ||
+      record.page.intervention ||
+      session.run.actions + 2 > session.run.budgets.actions
+    ) return []
+
+    const latestQuery = [...research.searches].at(-1) ?? ''
+    const query = session.run.objective + ' ' + latestQuery
+
+    return [...new Set(rankSearchCandidates(
+      query,
+      session.env.url(),
+      record.page.elements,
+      [...research.visits.keys()],
+      12,
+    ).map(researchURL).filter(Boolean))]
+      .filter(url =>
+        !research.visits.has(url) &&
+        !isSearchResults(url)
+      )
+      .slice(0, 3)
+  }
+
   async function nextDecision(session: Session, signal: AbortSignal) {
     const { run } = session
     if (run.modelRequests >= Math.min(160, run.budgets.actions * 3 + 6)) {
@@ -217,7 +251,10 @@ export function createAgent(deps: Dependencies) {
     run.modelRequests++
     emit(session)
     const turn = await requestDecision(deps.provider, run.model,
-      modelContext(run, session.env.registry, session.records, session.last, !run.criteria.length, session.receipts, session.research && researchContext(run, session.research),
+      modelContext(run, session.env.registry, session.records, session.last, !run.criteria.length, session.receipts, session.research && {
+        ...researchContext(run, session.research),
+        rankedCandidateCount: rankedSourceURLs(session).length,
+      },
         deps.memoryContext?.(run.objective)), signal)
     if (turn.kind === 'decision') return turn.decision
     if (turn.kind === 'invalid') return
@@ -248,7 +285,7 @@ export function createAgent(deps: Dependencies) {
     finally { session.approval = undefined; session.run.approval = undefined }
   }
 
-  async function action(session: Session, decision: Extract<Decision, { kind: 'action' }>, signal: AbortSignal) {
+  async function action(session: Session, decision: Extract<Decision, { kind: 'action' }>, signal: AbortSignal): Promise<boolean | void> {
     const tool = session.env.registry.get(decision.tool)
     const parsed = tool?.schema.safeParse(decision.args)
     if (!tool || !parsed?.success) return recover(session, signal, 'invalid_arguments', 'The model selected an unknown tool or supplied invalid arguments.')
@@ -375,6 +412,10 @@ export function createAgent(deps: Dependencies) {
       session.failures = 0
       session.replans = 0
     }
+
+    return tool.name === 'browser.search'
+      ? Boolean(after)
+      : true
   }
 
   async function complete(session: Session, decision: Extract<Decision, { kind: 'complete' }>, signal: AbortSignal) {
@@ -452,6 +493,72 @@ export function createAgent(deps: Dependencies) {
             session.run.plan = decision.steps.map((step) => clean(step, 180))
             log(session, 'state', 'Updated the task plan.')
             break
+          case 'search_ranked': {
+            if (!session.research) {
+              await recover(
+                session, signal, 'research_only',
+                'Combined searching is available only in read-only research.',
+                false,
+              )
+              break
+            }
+
+            const result = await searchThenVisitRanked({
+              signal,
+
+              search: () => action(session, {
+                kind: 'action',
+                tool: 'browser.search',
+                args: { query: decision.query },
+              }, signal),
+
+              candidates: () => {
+                const remaining =
+                  session.run.budgets.actions -
+                  session.run.actions
+
+                const unmet = Math.max(
+                  1,
+                  session.run.criteria.length -
+                    session.run.verified,
+                )
+
+                const allotment = Math.max(
+                  1,
+                  Math.floor(remaining / (2 * unmet)),
+                )
+
+                return rankedSourceURLs(session)
+                  .slice(0, allotment)
+              },
+
+              canVisit: () =>
+                session.run.actions + 2 <=
+                  session.run.budgets.actions,
+
+              visit: url => action(session, {
+                kind: 'action',
+                tool: 'browser.navigate',
+                args: { url },
+              }, signal),
+            })
+
+            if (result.searchSucceeded) {
+              if (result.attempted > 0) {
+                log(
+                  session, 'state',
+                  `Native research attempted ${result.attempted} ranked source(s) without another model decision.`,
+                )
+              } else {
+                session.last =
+                  'No eligible direct ranked sources were available within the remaining budget. Review search leads or use another query.'
+              }
+            }
+
+            break
+          }
+
+          case 'ranked_sources':
           case 'sources': {
             if (!session.research) {
               await recover(session, signal, 'research_only', 'Source batching is available for read-only research.', false)
@@ -459,8 +566,15 @@ export function createAgent(deps: Dependencies) {
             }
             const allotment = Math.max(1, Math.floor((session.run.budgets.actions - session.run.actions) /
               (2 * Math.max(1, session.run.criteria.length - session.run.verified))))
-            const unique = [...new Set(decision.urls.map(researchURL).filter(Boolean))]
-              .filter((url) => !session.research!.visits.has(url))
+            const unique = decision.kind === 'ranked_sources'
+              ? rankedSourceURLs(session)
+              : [...new Set(decision.urls.map(researchURL).filter(Boolean))]
+                .filter(url => !session.research!.visits.has(url))
+
+            if (decision.kind === 'ranked_sources' && unique.length) {
+              log(session, 'state',
+                `Native ranking selected ${unique.length} direct source candidate(s).`)
+            }
             if (!unique.length) {
               await recover(session, signal, 'visited_source', 'Choose a new direct source or search query.', false)
               break

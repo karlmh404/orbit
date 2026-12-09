@@ -389,3 +389,57 @@ textarea { min-width: 0; flex: 1; min-height: 49px; max-height: 135px; padding: 
   overflow: auto;
   margin: 0;
 }
+
+/* M05.1: application workspace */
+.application-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.application-metrics article {
+  display: grid;
+  gap: 10px;
+}
+.application-metrics span {
+  font-size: 12px;
+  opacity: .7;
+}
+.application-metrics strong {
+  font-size: 26px;
+  font-weight: 600;
+}
+.application-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.memory-editor .application-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.application-checkbox input {
+  width: 18px;
+  height: 18px;
+  accent-color: #8171b7;
+}
+.application-filters {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.application-filters .memory-search {
+  flex: 1;
+}
+.application-filters select {
+  width: auto;
+  max-width: 180px;
+}
+@media (max-width: 650px) {
+  .application-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .application-fields {
+    grid-template-columns: 1fr;
+  }
+}
