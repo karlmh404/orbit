@@ -52,6 +52,7 @@ interface Dependencies {
 }
 
 interface Session {
+  scheduledResearch?: boolean
   formTask?: NativeFormTask
   formOpened?: boolean
   attachmentAttempted?: boolean
@@ -301,6 +302,20 @@ export function createAgent(deps: Dependencies) {
   }
 
   async function action(session: Session, decision: Extract<Decision, { kind: 'action' }>, signal: AbortSignal): Promise<boolean | void> {
+    if (
+      session.scheduledResearch &&
+      ![
+        'browser.navigate',
+        'browser.search',
+        'browser.observe',
+        'browser.scroll',
+      ].includes(decision.tool)
+    ) {
+      throw new EndRun(
+        'Scheduled research cannot interact with application controls.'
+      )
+    }
+
     const tool = session.env.registry.get(decision.tool)
     const parsed = tool?.schema.safeParse(decision.args)
     if (!tool || !parsed?.success) return recover(session, signal, 'invalid_arguments', 'The model selected an unknown tool or supplied invalid arguments.')
@@ -779,7 +794,7 @@ export function createAgent(deps: Dependencies) {
               await recover(session, signal, 'criteria_changed', 'Completion criteria are fixed after planning.')
               break
             }
-            if (decision.research) session.research = { searches: new Set(), visits: new Map(),
+            if (decision.research || session.scheduledResearch) session.research = { searches: new Set(), visits: new Map(),
               cookies: new Set(), searchResults: new Set(), searchPages: new Set(), reviewed: new Set() }
             session.run.plan = decision.steps.map((step) => clean(step, 180))
             session.run.criteria = decision.criteria.map((criterion) => clean(criterion, 180))
@@ -980,7 +995,10 @@ export function createAgent(deps: Dependencies) {
     busy,
     snapshot: () => current ? structuredClone(current.run) : null,
     history: () => deps.store.history(),
-    start(input: StartInput): AgentReply {
+    start(
+      input: StartInput,
+      options?: { scheduledResearch: true },
+    ): AgentReply {
       if (disposed || (current && !terminalRun(current.run.status))) return refuse('Stop or finish the existing task before starting another.')
       let formTask: NativeFormTask | undefined
 
@@ -991,6 +1009,10 @@ export function createAgent(deps: Dependencies) {
       }
 
       if (!formTask && !deps.available(input.model)) return refuse('Connect ChatGPT and choose an available model before starting.')
+
+      if (options?.scheduledResearch && formTask) {
+        return refuse('Scheduled tasks cannot prepare application forms.')
+      }
 
       const scopedInput = formTask ? {
         ...input,
@@ -1011,7 +1033,9 @@ export function createAgent(deps: Dependencies) {
         if (current?.run.id === run.id && !current.segment) finish(current, 'failed', 'The task reached its time limit.')
       }, input.budgets.minutes * 60_000)
       timer.unref()
-      current = { run, scope, formTask, env: deps.environment(scope), deadline, timer, last: '', initialized: false,
+      current = {
+        scheduledResearch: options?.scheduledResearch,
+        run, scope, formTask, env: deps.environment(scope), deadline, timer, last: '', initialized: false,
         records: [], receipts: [], failures: 0, used: new Set(), repeated: new Map(), version: 0, replans: 0 }
       try {
         log(current, 'state', 'Task queued.')

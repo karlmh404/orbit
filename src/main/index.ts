@@ -1,4 +1,5 @@
 import { registerApplicationsIpc } from './applications/ipc'
+import { createScheduler } from './scheduler/runner'
 import { retrieveTaskMemory } from './memory/retrieval'
 import { registerMemoryIpc } from './memory/ipc'
 import { app, BrowserWindow, ipcMain, Menu, safeStorage, shell } from 'electron'
@@ -130,6 +131,20 @@ async function start() {
     provider, () => agent.busy(),
   )
   app.on('before-quit', closeApplications)
+  const scheduler = createScheduler({
+    root: app.getPath('userData'),
+    agent,
+    available(model) {
+      const session = account.snapshot()
+
+      return session.sharing &&
+        !session.busy &&
+        !account.chatBusy() &&
+        session.models.some(({ slug }) => slug === model)
+    },
+  })
+
+  window.on('close', scheduler.dispose)
   window.on('close', agent.dispose)
   contents.on('render-process-gone', () => {
     const task = agent.snapshot()
@@ -146,6 +161,8 @@ async function start() {
   app.on('before-quit', account.dispose)
   contents.on('render-process-gone', account.dispose)
   await Promise.all([account.initialize(), devURL ? window.loadURL(trustedURL) : window.loadFile(localPage)])
+
+  scheduler.start()
 }
 
 if (!app.requestSingleInstanceLock()) {
