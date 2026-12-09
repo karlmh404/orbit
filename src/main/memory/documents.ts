@@ -197,6 +197,50 @@ export function openDocuments(root: string) {
     return String(row.text)
   }
 
+  function readPDF(id: string): {
+    name: string
+    content: Buffer
+    sha256: string
+  } {
+    const row = db.prepare(`
+      SELECT name, format, size, content, sha256
+      FROM documents WHERE id = ?
+    `).get(id)
+
+    if (!row || row.format !== 'pdf') {
+      throw new Error('PDF document not found.')
+    }
+
+    if (!(row.content instanceof Uint8Array)) {
+      throw new Error('Invalid stored PDF content.')
+    }
+
+    const content = Buffer.from(row.content)
+
+    if (
+      content.length === 0 ||
+      content.length > MAX_BYTES ||
+      content.length !== Number(row.size) ||
+      !content.subarray(0, 1024).includes('%PDF-')
+    ) {
+      throw new Error('Stored PDF is invalid.')
+    }
+
+    const sha256 = createHash('sha256')
+      .update(content).digest('hex')
+
+    if (sha256 !== String(row.sha256)) {
+      throw new Error('PDF integrity verification failed.')
+    }
+
+    return {
+      name: basename(String(row.name))
+        .replace(/[\\x00-\\x1f\\x7f]/g, ''),
+      content,
+      sha256,
+    }
+  }
+
   function remove(id: string): boolean {
     return Number(db.prepare(
       'DELETE FROM documents WHERE id = ?'
@@ -204,7 +248,7 @@ export function openDocuments(root: string) {
   }
 
   return {
-    list, importFile, read, remove,
+    list, importFile, read, readPDF, remove,
     close: () => db.close(),
   }
 }

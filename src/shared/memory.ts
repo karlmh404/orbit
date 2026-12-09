@@ -40,6 +40,8 @@ export interface MemoryDocument {
 }
 
 export interface DocumentAPI {
+  exportPDF(id: string):
+    Promise<MemoryReply<{ name: string } | null>>
   list(): Promise<MemoryReply<MemoryDocument[]>>
   importFile(): Promise<MemoryReply<MemoryDocument | null>>
   read(id: string): Promise<MemoryReply<string>>

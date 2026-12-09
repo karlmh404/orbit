@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { BrowserWindow, dialog } from 'electron'
+import { openDocuments } from './documents'
+import { exportPDF, safePDFName } from './export'
 import { registerDocumentIpc } from './document-ipc'
 import { openMemory, memoryInputSchema } from './store'
 import type { MemoryReply } from '../../shared/memory'
@@ -23,6 +26,73 @@ export function registerMemoryIpc(
       }
     }
   }
+
+  let exporting = false
+
+  handle('documents:export-pdf', async value => {
+    if (exporting) {
+      return {
+        ok: false,
+        message: 'A document export is already in progress.',
+      }
+    }
+
+    const parsed = z.string().uuid().safeParse(value)
+
+    if (!parsed.success) {
+      return {
+        ok: false,
+        message: 'Invalid document identifier.',
+      }
+    }
+
+    exporting = true
+
+    try {
+      const library = openDocuments(root)
+
+      let pdf: ReturnType<typeof library.readPDF>
+
+      try {
+        pdf = library.readPDF(parsed.data)
+      } finally {
+        library.close()
+      }
+
+      const options = {
+        title: 'Export application PDF',
+        defaultPath: safePDFName(pdf.name),
+        filters: [{
+          name: 'PDF documents',
+          extensions: ['pdf'],
+        }],
+      }
+
+      const window = BrowserWindow.getFocusedWindow()
+
+      const selected = window
+        ? await dialog.showSaveDialog(window, options)
+        : await dialog.showSaveDialog(options)
+
+      if (selected.canceled || !selected.filePath) {
+        return { ok: true, value: null }
+      }
+
+      await exportPDF(selected.filePath, pdf.content)
+
+      return {
+        ok: true,
+        value: { name: pdf.name },
+      }
+    } catch {
+      return {
+        ok: false,
+        message: 'PDF export failed. Choose an unused PDF filename and verify the selected document.',
+      }
+    } finally {
+      exporting = false
+    }
+  })
 
   handle('memory:list', () =>
     execute(db => db.list()))

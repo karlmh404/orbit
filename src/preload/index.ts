@@ -24,6 +24,8 @@ const api: OrbitAPI = {
   },
   memory: {
     documents: {
+      exportPDF: id =>
+        ipcRenderer.invoke('documents:export-pdf', id),
       list: () => ipcRenderer.invoke('documents:list'),
       importFile: () => ipcRenderer.invoke('documents:import'),
       read: (id) => ipcRenderer.invoke('documents:read', id),

@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import type { MemoryDocument } from '../../shared/memory'
 
 import type { OrbitAPI } from '../../shared/orbit'
 import type { JobApplication } from '../../shared/applications'
@@ -23,6 +24,50 @@ export function ApplicationFormPanel({
   const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+
+  const [cvDocuments, setCVDocuments] =
+    useState<MemoryDocument[]>([])
+
+  const [selectedCV, setSelectedCV] = useState('')
+
+  useEffect(() => {
+    let active = true
+
+    void api.memory.documents.list().then(result => {
+      if (active && result.ok) {
+        setCVDocuments(result.value.filter(
+          item => item.format === 'pdf'
+        ))
+      }
+    }).catch(() => {})
+
+    return () => { active = false }
+  }, [api])
+
+  async function exportCV() {
+    if (!selectedCV) return
+
+    setBusy(true)
+    setMessage('')
+
+    try {
+      const result =
+        await api.memory.documents.exportPDF(selectedCV)
+
+      if (!result.ok) {
+        setMessage(result.message)
+      } else if (result.value) {
+        setMessage(
+          result.value.name +
+          ' exported. You can attach it manually on the application website.'
+        )
+      }
+    } catch {
+      setMessage('Could not export the selected PDF.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const approvedURL = safeFormURL(url)
 
@@ -192,6 +237,32 @@ export function ApplicationFormPanel({
         </label>
       )}
     </div>
+
+    <label>CV / application attachment
+      <select value={selectedCV}
+        disabled={busy}
+        onChange={event => {
+          setSelectedCV(event.target.value)
+          setConsent(false)
+        }}>
+        <option value="">Select a saved PDF</option>
+        {cvDocuments.map(item =>
+          <option key={item.id} value={item.id}>
+            {item.name}
+          </option>
+        )}
+      </select>
+    </label>
+
+    <button disabled={busy || !selectedCV}
+      onClick={() => void exportCV()}>
+      Export selected PDF
+    </button>
+
+    <p className="memory-count">
+      Export preserves the original PDF.
+      No document is sent to the website automatically.
+    </p>
 
     <label>Cover letter
       <textarea
