@@ -1,3 +1,4 @@
+import { registerMemoryIpc } from './memory/ipc'
 import { app, BrowserWindow, ipcMain, Menu, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
@@ -118,6 +119,8 @@ async function start() {
     publish: (state) => send('agent:update', state),
   })
   registerAgentIpc(handle, agent)
+  const closeMemory = registerMemoryIpc(handle, app.getPath('userData'))
+  app.on('before-quit', closeMemory)
   window.on('close', agent.dispose)
   contents.on('render-process-gone', () => {
     const task = agent.snapshot()

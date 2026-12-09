@@ -4,13 +4,14 @@ import { BookOpen, Columns2, Globe2, History, ListTodo, MessageSquare, Orbit, Pa
 import type { AccountState, OrbitAPI } from '../../shared/orbit'
 import type { BrowserCall, BrowserControl, BrowserResult, BrowserShortcut, BrowserState } from '../../shared/browser'
 import { BrowserPane } from './browser'
+import { MemoryPanel } from './memory'
 import { IconButton } from './icon-button'
 import { Settings } from './settings'
 
 const sections = [
   { id: 'workspace', label: 'Workspace', icon: Globe2 },
   { id: 'tasks', label: 'Tasks', icon: ListTodo },
-  { id: 'memory', label: 'Memory', icon: BookOpen, empty: 'Saved facts, preferences and documents will appear here in a later milestone.' },
+  { id: 'memory', label: 'Memory', icon: BookOpen },
   { id: 'history', label: 'History', icon: History },
   { id: 'settings', label: 'Settings', icon: Settings2 },
 ] as const
@@ -137,7 +138,7 @@ export function Workspace({ api, account, section, selectSection, settings, chat
         {section === 'tasks' && <main className="future"><ListTodo size={32} /><h1>Browser tasks</h1>
           <button className="secondary" onClick={openAgent}>{taskId ? 'Open current task' : 'Open Agent'}</button>
         </main>}
-        {'empty' in selected && <main className="future"><selected.icon size={32} /><h1>{selected.label}</h1><p>{selected.empty}</p></main>}
+        {section === 'memory' && <MemoryPanel api={api.memory} />}
         <div ref={grid} className={`workspace-grid ${view}`} hidden={section !== 'workspace'}
           style={{ '--chat-width': `${chatWidth}px` } as CSSProperties}>
           <BrowserPane api={api.browser} state={state} visible={browserVisible} resizing={resizing} addressRef={address} notice={notice} control={control} execute={execute} />

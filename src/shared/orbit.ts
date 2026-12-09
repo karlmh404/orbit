@@ -1,3 +1,4 @@
+import type { MemoryAPI } from './memory'
 import type { AgentAPI } from './agent'
 import type { BrowserAPI } from './browser'
 
@@ -42,6 +43,7 @@ export type ChatResult =
 export interface OrbitAPI {
   browser: BrowserAPI
   agent: AgentAPI
+  memory: MemoryAPI
   state(): Promise<AccountState>
   signIn(): Promise<void>
   cancelSignIn(): Promise<void>

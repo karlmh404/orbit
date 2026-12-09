@@ -1,0 +1,36 @@
+export const memoryCategories = [
+  'identity',
+  'education',
+  'experience',
+  'skill',
+  'project',
+  'preference',
+  'objective',
+  'language',
+  'general',
+] as const
+
+export type MemoryCategory = typeof memoryCategories[number]
+
+export interface MemoryInput {
+  id?: string
+  category: MemoryCategory
+  key: string
+  value: string
+}
+
+export interface MemoryFact extends MemoryInput {
+  id: string
+  createdAt: number
+  updatedAt: number
+}
+
+export type MemoryReply<T> =
+  | { ok: true; value: T }
+  | { ok: false; message: string }
+
+export interface MemoryAPI {
+  list(): Promise<MemoryReply<MemoryFact[]>>
+  save(input: MemoryInput): Promise<MemoryReply<MemoryFact>>
+  remove(id: string): Promise<MemoryReply<boolean>>
+}
