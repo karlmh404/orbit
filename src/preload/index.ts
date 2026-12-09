@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
+import type { BrowserShortcut, BrowserState } from '../shared/browser'
 import type { AccountState, OrbitAPI } from '../shared/orbit'
 
 function subscribe<T>(channel: string, listener: (value: T) => void) {
@@ -9,6 +10,14 @@ function subscribe<T>(channel: string, listener: (value: T) => void) {
 }
 
 const api: OrbitAPI = {
+  browser: {
+    state: () => ipcRenderer.invoke('browser:state'),
+    execute: (call) => ipcRenderer.invoke('browser:execute', call),
+    control: (command) => ipcRenderer.invoke('browser:control', command),
+    bounds: (bounds) => ipcRenderer.invoke('browser:bounds', bounds),
+    onState: (listener) => subscribe<BrowserState>('browser:update', listener),
+    onShortcut: (listener) => subscribe<BrowserShortcut>('browser:shortcut', listener),
+  },
   state: () => ipcRenderer.invoke('orbit:state'),
   signIn: () => ipcRenderer.invoke('orbit:sign-in'),
   cancelSignIn: () => ipcRenderer.invoke('orbit:cancel-sign-in'),

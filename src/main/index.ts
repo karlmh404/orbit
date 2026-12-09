@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -7,6 +7,10 @@ import { createAccount } from './account'
 import { credentialEncryption } from './credentials'
 import { chatGPTProvider } from './model-provider'
 import { chatRequest, requestId } from './requests'
+import { registerBrowserIpc } from './browser/ipc'
+import { bindShortcuts } from './browser/tabs'
+import { createWorkspace } from './browser/workspace'
+import type { BrowserShortcut } from '../shared/browser'
 
 app.setName('Orbit')
 // Chromium does not auto-select Secret Service on Hyprland.
@@ -35,10 +39,12 @@ async function start() {
     },
   })
 
+  Menu.setApplicationMenu(null)
   const window = new BrowserWindow({
     title: 'Orbit',
-    width: 1120, height: 760,
-    minWidth: 620, minHeight: 540,
+    width: 1280, height: 800,
+    minWidth: 680, minHeight: 540,
+    autoHideMenuBar: true,
     backgroundColor: '#111114',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
@@ -85,6 +91,22 @@ async function start() {
     }
     return account.chat(request.data, (text) => send('orbit:delta', { id: request.data.id, text }))
   })
+
+  const sendShortcut = (action: BrowserShortcut) => {
+    contents.focus()
+    send('browser:shortcut', action)
+  }
+  const browser = await createWorkspace(window, {
+    trustedURL, userData: app.getPath('userData'), downloads: app.getPath('downloads'),
+    publish: (state) => send('browser:update', state), shortcut: sendShortcut,
+  })
+  registerBrowserIpc(handle, browser)
+  bindShortcuts(contents, sendShortcut)
+  window.on('close', browser.dispose)
+  contents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) browser.hide()
+  })
+  contents.on('render-process-gone', browser.hide)
 
   app.on('before-quit', account.dispose)
   contents.on('render-process-gone', account.dispose)

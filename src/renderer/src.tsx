@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowDownLeft, ArrowUp, CircleHelp, KeyRound, Orbit, Plus, RefreshCw, ShieldCheck, Square } from 'lucide-react'
+import { ArrowDownLeft, ArrowUp, CircleHelp, KeyRound, MessageSquare, Plus, RefreshCw, ShieldCheck, Square } from 'lucide-react'
 import { ChatGPTUsageIndicator, ContinueWithChatGPTButton } from '@siwc/react'
 import '@siwc/react/styles.css'
 import './styles.css'
+import { Workspace } from './components/workspace'
+import type { Section } from './components/workspace'
+import { IconButton } from './components/icon-button'
 import type { AccountState, ChatResult, Message, OrbitAPI } from '../shared/orbit'
 
 declare global {
@@ -21,6 +24,7 @@ const api = window.orbit
 const bridgeError = 'Orbit could not reach its desktop process. Reopen the app and try again.'
 
 function App() {
+  const [section, selectSection] = useState<Section>('workspace')
   const [account, setAccount] = useState<AccountState>()
   const [model, setModel] = useState('')
   const [draft, setDraft] = useState('')
@@ -109,105 +113,106 @@ function App() {
     try { await api.stop(id) } catch { setStopping(false); setNotice(bridgeError) }
   }
 
-  return (
-    <div className="shell">
-      <header className="top">
-        <div className="wordmark"><span className="brand-icon"><Orbit size={20} /></span>Orbit</div>
-        <span className="top-divider" />
-        <span className="top-label">ChatGPT connection</span>
-      </header>
-
-      <main className={ready ? 'workspace' : 'onboarding'}>
-        <section className="account-panel" aria-label="ChatGPT account">
-          <div className="account-icon"><KeyRound size={23} strokeWidth={1.6} /></div>
-          <div className="account-copy">
-            <h1>{ready ? 'ChatGPT account' : connected ? 'Enable ChatGPT access' :
-              account?.status === 'reauth_required' && account.secureStorage ? 'Reconnect ChatGPT' : 'Connect to ChatGPT'}</h1>
-            <p>{ready ? (account.identity ?? 'Connected') :
-              'Connect your account to discover available models and chat directly from Orbit.'}</p>
-          </div>
-          {account && !account.secureStorage && !account.busy &&
-            <div className="alert" role="alert">Unlock a supported system keyring, then restart Orbit to connect securely.</div>}
-          {notice && <div className="alert" role="alert">{notice}</div>}
-          {account?.issue && !turns.some((turn) => turn.status === 'failed' && turn.message === account.issue?.message) &&
-            <div className="alert" role="alert">{account.issue.message}</div>}
-          {!account ? <p role="status">Checking connection…</p> : ready ? (
-            <div className="account-actions">
-              <ChatGPTUsageIndicator source="unknown" limitReached={account.limited} onManageUsage={() => void manageUsage()} />
-              {canReconnect && <button className="secondary" disabled={account.busy || running}
-                onClick={() => void run(api.signIn)}>Reconnect ChatGPT</button>}
-              <button className="secondary" disabled={account.busy || running} onClick={() => void run(async () => {
-                await api.disconnect()
-                if (!(await api.state()).sharing) {
-                  setTurns([])
-                  setDraft('')
-                  setModel('')
-                }
-              })}>Disconnect</button>
-            </div>
-          ) : (
-            <div className="account-actions">
-              {awaitingSignIn ? <>
-                <p role="status">Complete sign-in in your browser, then return to Orbit.</p>
-                <button className="secondary" onClick={() => void run(api.cancelSignIn)}>Cancel sign-in</button>
-              </> : <>
-                <ContinueWithChatGPTButton appearance="white" disabled={!account.secureStorage || account.busy}
-                  onClick={() => void run(api.signIn)} />
-                {connected && <button className="secondary" disabled={account.busy}
-                  onClick={() => void run(api.disconnect)}>Disconnect</button>}
-              </>}
-              <div className="security"><ShieldCheck size={16} /> Credentials are encrypted by your system keyring.</div>
-            </div>
-          )}
-        </section>
-
-        {ready && <section className="chat-panel" aria-label="Chat">
-          <header className="chat-header">
-            <div className="model-controls">
-              <label htmlFor="model">Model</label>
-              <select id="model" value={selectedModel} disabled={!account.models.length || running}
-                onChange={(event) => setModel(event.target.value)}>
-                {!account.models.length && <option value="">{account.catalog === 'loading' ? 'Loading models…' : 'No models available'}</option>}
-                {account.models.map((item) => <option key={item.slug} value={item.slug}>{item.displayName}</option>)}
-              </select>
-              <button className="icon-button" disabled={account.busy || account.catalog === 'loading' || running}
-                title="Refresh models" aria-label="Refresh models" onClick={() => void run(api.refreshModels)}><RefreshCw size={16} /></button>
-            </div>
-            <button className="secondary" disabled={!turns.length || running}
-              onClick={() => { setTurns([]); setDraft(''); setNotice(undefined) }}><Plus size={16} /> New chat</button>
-          </header>
-          <div className="feed" ref={feed} onScroll={(event) => {
-            const node = event.currentTarget
-            follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48
-          }}>
-            {!turns.length && <div className="empty">
-              <ArrowDownLeft size={25} aria-hidden="true" />
-              <h2>Start a conversation</h2>
-              <p>{account.catalog === 'ready' && !selectedModel
-                ? 'ChatGPT returned no models for this connection.'
-                : 'Choose a model and send a message.'}</p>
-            </div>}
-            {turns.map((turn, index) => <article className="turn" key={index}>
-              <div className="prompt">{turn.prompt}</div>
-              <div className="response">
-                <h2>ChatGPT</h2>
-                {turn.response && <div className="answer">{turn.response}</div>}
-                {turn.status === 'streaming' && !turn.response && <p role="status">Waiting for ChatGPT…</p>}
-                {turn.message && <p className="response-status" role="status"><CircleHelp size={15} />{turn.message}</p>}
-              </div>
-            </article>)}
-          </div>
-          <form className="composer" onSubmit={(event) => { event.preventDefault(); void send() }}>
-            <textarea aria-label="Message" value={draft} maxLength={64_000} placeholder="Message ChatGPT"
-              onChange={(event) => setDraft(event.target.value)} />
-            {running ? <button className="stop" type="button" disabled={stopping} onClick={() => void stop()}>
-              <Square size={14} fill="currentColor" /> {stopping ? 'Stopping…' : 'Stop'}
-            </button> : <button className="send" disabled={!canSend} type="submit"><ArrowUp size={18} /> Send</button>}
-          </form>
-        </section>}
-      </main>
-    </div>
+  const accountSettings = (
+    <section className="settings-card account-panel" aria-label="ChatGPT account">
+      <div className="account-copy">
+        <h2><KeyRound size={20} /> {ready ? 'ChatGPT account' : connected ? 'Enable ChatGPT access' :
+          account?.status === 'reauth_required' && account.secureStorage ? 'Reconnect ChatGPT' : 'Connect to ChatGPT'}</h2>
+        <p>{ready ? (account.identity ?? 'Connected') :
+          'Connect your account to discover available models and chat directly from Orbit.'}</p>
+      </div>
+      {account && !account.secureStorage && !account.busy &&
+        <div className="alert" role="alert">Unlock a supported system keyring, then restart Orbit to connect securely.</div>}
+      {notice && <div className="alert" role="alert">{notice}</div>}
+      {account?.issue && !turns.some((turn) => turn.status === 'failed' && turn.message === account.issue?.message) &&
+        <div className="alert" role="alert">{account.issue.message}</div>}
+      {!account ? <p role="status">Checking connection…</p> : ready ? (
+        <div className="account-actions">
+          <ChatGPTUsageIndicator source="unknown" limitReached={account.limited} onManageUsage={() => void manageUsage()} />
+          {canReconnect && <button className="secondary" disabled={account.busy || running}
+            onClick={() => void run(api.signIn)}>Reconnect ChatGPT</button>}
+          <button className="secondary" disabled={account.busy || running} onClick={() => void run(async () => {
+            await api.disconnect()
+            if (!(await api.state()).sharing) {
+              setTurns([])
+              setDraft('')
+              setModel('')
+            }
+          })}>Disconnect</button>
+        </div>
+      ) : (
+        <div className="account-actions">
+          {awaitingSignIn ? <>
+            <p role="status">Complete sign-in in your browser, then return to Orbit.</p>
+            <button className="secondary" onClick={() => void run(api.cancelSignIn)}>Cancel sign-in</button>
+          </> : <>
+            <ContinueWithChatGPTButton appearance="black" disabled={!account.secureStorage || account.busy}
+              onClick={() => void run(api.signIn)} />
+            {connected && <button className="secondary" disabled={account.busy}
+              onClick={() => void run(api.disconnect)}>Disconnect</button>}
+          </>}
+          <div className="security"><ShieldCheck size={16} /> Credentials are encrypted by your system keyring.</div>
+        </div>
+      )}
+    </section>
   )
+  const conversation = <section className="chat-panel" aria-label="Conversation">
+      <header className="conversation-title">
+        <h2><MessageSquare size={18} /> Conversation</h2>
+        <IconButton label="New chat" disabled={!turns.length || running}
+          onClick={() => { setTurns([]); setDraft(''); setNotice(undefined) }}><Plus size={18} /></IconButton>
+      </header>
+      {ready ? <><div className="chat-header">
+        <div className="model-controls">
+          <label htmlFor="model">Model</label>
+          <select id="model" value={selectedModel} disabled={!account.models.length || running}
+            onChange={(event) => setModel(event.target.value)}>
+            {!account.models.length && <option value="">{account.catalog === 'loading' ? 'Loading models…' : 'No models available'}</option>}
+            {account.models.map((item) => <option key={item.slug} value={item.slug}>{item.displayName}</option>)}
+          </select>
+          <button className="icon-button" disabled={account.busy || account.catalog === 'loading' || running}
+            title="Refresh models" aria-label="Refresh models" onClick={() => void run(api.refreshModels)}><RefreshCw size={16} /></button>
+        </div>
+      </div>
+      {notice && <div className="chat-notice alert" role="alert">{notice}</div>}
+      <div className="feed" ref={feed} onScroll={(event) => {
+        const node = event.currentTarget
+        follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48
+      }}>
+        {!turns.length && <div className="empty">
+          <ArrowDownLeft size={25} aria-hidden="true" />
+          <h2>Start a conversation</h2>
+          <p>{account.catalog === 'ready' && !selectedModel
+            ? 'ChatGPT returned no models for this connection.'
+            : 'Choose a model and send a message.'}</p>
+        </div>}
+        {turns.map((turn, index) => <article className="turn" key={index}>
+          <div className="prompt">{turn.prompt}</div>
+          <div className="response">
+            <h2>ChatGPT</h2>
+            {turn.response && <div className="answer">{turn.response}</div>}
+            {turn.status === 'streaming' && !turn.response && <p role="status">Waiting for ChatGPT…</p>}
+            {turn.message && <p className="response-status" role="status"><CircleHelp size={15} />{turn.message}</p>}
+          </div>
+        </article>)}
+      </div>
+      <form className="composer" onSubmit={(event) => { event.preventDefault(); void send() }}>
+        <textarea aria-label="Message" value={draft} maxLength={64_000} placeholder="Message ChatGPT"
+          onChange={(event) => setDraft(event.target.value)} />
+        {running ? <button className="stop" type="button" disabled={stopping} onClick={() => void stop()}>
+          <Square size={14} fill="currentColor" /> {stopping ? 'Stopping…' : 'Stop'}
+        </button> : <button className="send" disabled={!canSend} type="submit"><ArrowUp size={18} /> Send</button>}
+      </form></> : <div className="empty chat-empty">
+        <MessageSquare size={27} aria-hidden="true" />
+        <h2>{running ? 'Finishing response…' : 'Connect ChatGPT'}</h2>
+        <p>{account?.issue?.message ?? 'Connect your account in Settings to chat alongside the browser.'}</p>
+        {running ? <button className="stop" type="button" disabled={stopping} onClick={() => void stop()}>
+          <Square size={14} fill="currentColor" /> Stop
+        </button> : <button className="secondary" onClick={() => selectSection('settings')}>Open Settings</button>}
+      </div>}
+    </section>
+  return <Workspace api={api} account={account} section={section} selectSection={selectSection}
+    settings={accountSettings} chat={conversation} />
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

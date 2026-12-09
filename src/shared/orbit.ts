@@ -1,3 +1,5 @@
+import type { BrowserAPI } from './browser'
+
 export interface Model {
   slug: string
   displayName: string
@@ -37,6 +39,7 @@ export type ChatResult =
   | { kind: 'failed'; issue: Issue }
 
 export interface OrbitAPI {
+  browser: BrowserAPI
   state(): Promise<AccountState>
   signIn(): Promise<void>
   cancelSignIn(): Promise<void>
