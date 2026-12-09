@@ -12,6 +12,12 @@ function subscribe<T>(channel: string, listener: (value: T) => void) {
 
 const api: OrbitAPI = {
   memory: {
+    documents: {
+      list: () => ipcRenderer.invoke('documents:list'),
+      importFile: () => ipcRenderer.invoke('documents:import'),
+      read: (id) => ipcRenderer.invoke('documents:read', id),
+      remove: (id) => ipcRenderer.invoke('documents:remove', id),
+    },
     list: () => ipcRenderer.invoke('memory:list'),
     save: (input) => ipcRenderer.invoke('memory:save', input),
     remove: (id) => ipcRenderer.invoke('memory:remove', id),

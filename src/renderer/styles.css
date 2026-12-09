@@ -332,3 +332,60 @@ textarea { min-width: 0; flex: 1; min-height: 49px; max-height: 135px; padding: 
   opacity: .6;
 }
 .memory-error { color: #ee9292; }
+
+/* M04.2: document library */
+.memory-navigation {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.document-list {
+  display: grid;
+  gap: 10px;
+}
+.document-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #ffffff20;
+  background: #ffffff04;
+  border-radius: 9px;
+  padding: 14px;
+}
+.document-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 42px;
+  height: 42px;
+  background: #8171b722;
+  color: #b9a9ee;
+  border-radius: 8px;
+}
+.document-info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.document-info strong { font-size: 14px; }
+.document-info span {
+  font-size: 12px;
+  opacity: .6;
+}
+.document-preview {
+  margin-top: 20px;
+  border: 1px solid #ffffff20;
+  border-radius: 9px;
+  padding: 16px;
+}
+.document-preview h2 { font-size: 16px; }
+.document-preview pre {
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 500px;
+  overflow: auto;
+  margin: 0;
+}

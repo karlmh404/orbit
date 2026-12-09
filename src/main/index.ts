@@ -1,3 +1,4 @@
+import { retrieveTaskMemory } from './memory/retrieval'
 import { registerMemoryIpc } from './memory/ipc'
 import { app, BrowserWindow, ipcMain, Menu, safeStorage, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -108,6 +109,8 @@ async function start() {
     publish: (state) => send('browser:update', state), shortcut: sendShortcut,
   })
   const agent = createAgent({
+    memoryContext: objective =>
+      retrieveTaskMemory(app.getPath('userData'), objective),
     provider,
     environment: (scope) => createAgentEnvironment(browser, scope),
     store: appHistory(app.getPath('userData')),

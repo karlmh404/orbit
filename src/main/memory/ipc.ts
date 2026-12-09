@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { registerDocumentIpc } from './document-ipc'
 import { openMemory, memoryInputSchema } from './store'
 import type { MemoryReply } from '../../shared/memory'
 
@@ -6,6 +7,7 @@ export function registerMemoryIpc(
   handle: (channel: string, run: (value: unknown) => unknown) => void,
   root: string
 ) {
+  const closeDocuments = registerDocumentIpc(handle, root)
   let store: ReturnType<typeof openMemory> | undefined
 
   function execute<T>(
@@ -32,6 +34,7 @@ export function registerMemoryIpc(
     execute(db => db.remove(z.string().uuid().parse(value))))
 
   return () => {
+    closeDocuments()
     store?.close()
     store = undefined
   }

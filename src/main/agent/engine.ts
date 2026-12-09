@@ -36,6 +36,8 @@ interface Dependencies {
   provider: Pick<ModelProvider, 'stream'>
   environment(scope: scopeFactory): AgentEnvironment
   store: RunStore
+  memoryContext?: (objective: string) =>
+    import('../memory/retrieval').TaskMemoryContext | undefined
   available(model: string): boolean
   publish(run: AgentRun): void
 }
@@ -215,7 +217,8 @@ export function createAgent(deps: Dependencies) {
     run.modelRequests++
     emit(session)
     const turn = await requestDecision(deps.provider, run.model,
-      modelContext(run, session.env.registry, session.records, session.last, !run.criteria.length, session.receipts, session.research && researchContext(run, session.research)), signal)
+      modelContext(run, session.env.registry, session.records, session.last, !run.criteria.length, session.receipts, session.research && researchContext(run, session.research),
+        deps.memoryContext?.(run.objective)), signal)
     if (turn.kind === 'decision') return turn.decision
     if (turn.kind === 'invalid') return
     if (turn.kind === 'authentication' || !deps.available(run.model)) {

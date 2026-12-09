@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DocumentPanel } from './documents'
 import { BookOpen, Plus, Search, Pencil, Trash2 } from 'lucide-react'
 import { memoryCategories } from '../../shared/memory'
 import type {
@@ -12,6 +13,7 @@ const empty: MemoryInput = {
 }
 
 export function MemoryPanel({ api }: { api: MemoryAPI }) {
+  const [documentMode, setDocumentMode] = useState(false)
   const [facts, setFacts] = useState<MemoryFact[]>([])
   const [form, setForm] = useState<MemoryInput>({ ...empty })
   const [query, setQuery] = useState('')
@@ -77,11 +79,25 @@ export function MemoryPanel({ api }: { api: MemoryAPI }) {
       .toLowerCase().includes(query.toLowerCase().trim())
   )
 
+  if (documentMode) return <main className="memory-page">
+    <nav className="memory-navigation">
+      <button onClick={() => setDocumentMode(false)}>Personal knowledge</button>
+      <button className="memory-primary" aria-current="page">Documents</button>
+    </nav>
+    <DocumentPanel api={api.documents} />
+  </main>
+
   return <main className="memory-page">
+    <nav className="memory-navigation">
+      <button className="memory-primary" aria-current="page">Personal knowledge</button>
+      <button onClick={() => setDocumentMode(true)}>Documents</button>
+    </nav>
     <div className="memory-heading">
       <div>
         <h1><BookOpen size={24} /> Memory</h1>
         <p>Manage your local knowledge and personal context.</p>
+        <p>Use [memory] at the start of an Agent task to share relevant profile context with the AI.</p>
+        <p>Use [memory:filename.pdf] to include a selected document.</p>
       </div>
       <button className="memory-primary" disabled={busy}
         onClick={() => {
