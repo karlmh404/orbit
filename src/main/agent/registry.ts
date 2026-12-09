@@ -120,7 +120,8 @@ export function createAgentEnvironment(browser: Workspace, scope: ReturnType<typ
       }
     }
 
-    if (pagePolicy === 'prepare' || pagePolicy === 'toggle') scope.prepare(active()?.url ? new URL(active()!.url).origin : '')
+    if (pagePolicy === 'application_prepare' ||
+        pagePolicy === 'prepare' || pagePolicy === 'toggle') scope.prepare(active()?.url ? new URL(active()!.url).origin : '')
     if (pagePolicy === 'approved') scope.allowSubmission(active()?.url ? new URL(active()!.url).origin : undefined)
     try {
       const call = () => browser.agent.execute({ name, args: { ...args, tabId: id } }, { signal, pagePolicy })

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { authorizeApplicationField } from './application-permissions'
 import {
   formFields, formLabels, parseFormObjective,
   matchApprovedFields, sameFormOrigin,
@@ -376,17 +377,29 @@ export function createAgent(deps: Dependencies) {
       }
     }
 
-    const authorizationObjective = form
-      ? [
-        'Fill the approved form fields.',
-        form.url,
-        ...Object.values(form.values),
-        'Do not submit or upload anything.',
-      ].join('\\n')
-      : session.run.objective
+    const permission =
+      form && tool.name !== 'browser.navigate'
+        ? authorizeApplicationField({
+            task: form,
+            tool: tool.name,
+            args,
+            element: before?.version === session.version
+              ? element
+              : undefined,
+            url,
+          })
+        : authorize({
+            tool: tool.name,
+            args,
+            risk: tool.risk,
+            objective: session.run.objective,
+            element: before?.version === session.version
+              ? element
+              : undefined,
+            url,
+            local: session.scope.explicitlyLocal(url),
+          })
 
-    const permission = authorize({ tool: tool.name, args, risk: tool.risk, objective: authorizationObjective,
-      element: before?.version === session.version ? element : undefined, url, local: session.scope.explicitlyLocal(url) })
     if (permission.kind === 'pause') throw new PauseRun(permission.message)
     if (permission.kind === 'deny') return recover(session, signal, 'permission_denied', permission.message)
 

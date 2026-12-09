@@ -64,6 +64,49 @@ export function createPageWorld(prefix: string) {
     return 'review'
   }
 
+  function approvedContactControl(element: Element) {
+    if (!(element instanceof HTMLInputElement)) return false
+
+    if (!['email', 'tel', 'text'].includes(element.type)) {
+      return false
+    }
+
+    const normalized = label(element)
+      .normalize('NFKD')
+      .replace(/\p{M}/gu, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .replace(/\b(required|optional|obligatoire|facultatif)\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+
+    const email = [
+      'email', 'e mail', 'email address',
+      'adresse email', 'adresse e mail',
+      'courriel', 'adresse electronique',
+    ].includes(normalized)
+
+    const phone = [
+      'phone', 'phone number', 'telephone',
+      'numero de telephone', 'mobile phone',
+      'mobile number', 'telephone portable',
+    ].includes(normalized)
+
+    const metadata = [
+      element.name,
+      element.id,
+      element.autocomplete,
+      element.getAttribute('aria-description'),
+    ].join(' ')
+
+    if (/(password|passcode|otp|mfa|captcha|secret|token|payment|credit.card|bank|passport)/i.test(metadata)) {
+      return false
+    }
+
+    return (email && ['email', 'text'].includes(element.type)) ||
+      (phone && ['tel', 'text'].includes(element.type))
+  }
+
   const semantics = (element: Element) => JSON.stringify([
     element.localName, role(element), label(element), element.getAttribute('type'),
     element.id, element.getAttribute('name'), element.getAttribute('href'),
@@ -147,7 +190,7 @@ export function createPageWorld(prefix: string) {
   const fail = (code: string, message: string) => ({ ok: false, error: { code, message } })
   const ok = (value: unknown) => ({ ok: true, value })
 
-  function run(action: string, payload: { ref?: string; text?: string; label?: string; x?: number; y?: number; agent?: 'observe' | 'cookie_reject' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved' }, deadline: number) {
+  function run(action: string, payload: { ref?: string; text?: string; label?: string; x?: number; y?: number; agent?: 'application_prepare' | 'observe' | 'cookie_reject' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved' }, deadline: number) {
     if (Date.now() >= deadline) return fail('timeout', 'The browser operation timed out.')
     if (action === 'observe') return ok(observe(payload.agent === 'observe'))
     if (action === 'scroll') {
@@ -169,12 +212,24 @@ export function createPageWorld(prefix: string) {
       const permitted = action === 'click'
         ? current !== 'restricted' && (payload.agent === 'approved' || (payload.agent === 'cookie_reject' && rejectsCookies(element, cookieContainer())) ||
           (payload.agent === 'link' && current === 'link') || (payload.agent === 'toggle' && current === 'toggle') || (payload.agent === 'fixture' && fixture))
-        : payload.agent === 'prepare' && current === 'prepare'
+        : payload.agent === 'application_prepare'
+          ? (
+              (action === 'type' || action === 'select') &&
+              (
+                current === 'prepare' ||
+                (action === 'type' && approvedContactControl(element))
+              )
+            )
+          : payload.agent === 'prepare' && current === 'prepare'
       if (!permitted) return fail('not_interactive', 'The element no longer meets the approved interaction policy.')
     }
 
+    const preparing =
+      payload.agent === 'prepare' ||
+      payload.agent === 'application_prepare'
+
     function preparedResult(changed: boolean, matches: () => boolean) {
-      if (payload.agent === 'prepare' && element) prepared.set(element, matches)
+      if (preparing && element) prepared.set(element, matches)
       return ok({ ref, changed })
     }
 
@@ -205,7 +260,7 @@ export function createPageWorld(prefix: string) {
           if (disabled(element) || element.readOnly) return fail('not_interactive', 'The input became read-only or disabled.')
           const setValue = Object.getOwnPropertyDescriptor(prototype, 'value')?.set
           const previous = element.value
-          if (payload.agent === 'prepare' && previous === text) return preparedResult(false, () => element.value === text)
+          if (preparing && previous === text) return preparedResult(false, () => element.value === text)
           setValue?.call(element, text)
           if (element.value !== text) {
             setValue?.call(element, previous)
@@ -213,7 +268,7 @@ export function createPageWorld(prefix: string) {
           }
           element.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
           if (stillCurrent()) element.dispatchEvent(new Event('change', { bubbles: true }))
-          if (payload.agent === 'prepare' && (!stillCurrent() || element.value !== text)) {
+          if (preparing && (!stillCurrent() || element.value !== text)) {
             return fail('not_interactive', 'The field did not retain the requested text. Observe the page again.')
           }
           return preparedResult(previous !== text, () => element.value === text)
@@ -222,10 +277,10 @@ export function createPageWorld(prefix: string) {
           element.focus({ preventScroll: true })
           if (!stillCurrent()) return fail('stale_reference', 'The referenced editor changed when focused.')
           const changed = element.textContent !== text
-          if (payload.agent === 'prepare' && !changed) return preparedResult(changed, () => element.textContent === text)
+          if (preparing && !changed) return preparedResult(changed, () => element.textContent === text)
           element.textContent = text
           element.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }))
-          if (payload.agent === 'prepare' && (!stillCurrent() || element.textContent !== text)) {
+          if (preparing && (!stillCurrent() || element.textContent !== text)) {
             return fail('not_interactive', 'The editor did not retain the requested text. Observe the page again.')
           }
           return preparedResult(changed, () => element.textContent === text)
@@ -239,11 +294,11 @@ export function createPageWorld(prefix: string) {
         const option = matches[0]
         if (!option || option.disabled || option.closest('optgroup[disabled]')) return fail('not_interactive', 'That option is missing or disabled.')
         const changed = element.selectedIndex !== option.index
-        if (payload.agent === 'prepare' && !changed) return preparedResult(changed, () => element.selectedOptions[0] === option)
+        if (preparing && !changed) return preparedResult(changed, () => element.selectedOptions[0] === option)
         element.selectedIndex = option.index
         element.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
         if (stillCurrent()) element.dispatchEvent(new Event('change', { bubbles: true }))
-        if (payload.agent === 'prepare' && (!stillCurrent() || element.selectedOptions[0] !== option)) {
+        if (preparing && (!stillCurrent() || element.selectedOptions[0] !== option)) {
           return fail('not_interactive', 'The site did not retain the requested option. Observe the page again.')
         }
         return preparedResult(changed, () => element.selectedOptions[0] === option)
