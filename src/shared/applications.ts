@@ -40,7 +40,28 @@ export interface ApplicationDraft {
   unknowns: string[]
 }
 
+export interface SaveApplicationDraftInput {
+  id: string
+  expectedJobUpdatedAt: number
+  language: 'fr' | 'en'
+  document: string
+  draft: ApplicationDraft
+}
+
+export interface SavedApplicationDraft {
+  id: string
+  jobUpdatedAt: number
+  language: 'fr' | 'en'
+  document: string
+  draft: ApplicationDraft
+  savedAt: number
+}
+
 export interface ApplicationsAPI {
+  getDraft(id: string):
+    Promise<ApplicationReply<SavedApplicationDraft | null>>
+  saveDraft(input: SaveApplicationDraftInput):
+    Promise<ApplicationReply<SavedApplicationDraft>>
   prepare(input: ApplicationDraftRequest):
     Promise<ApplicationReply<ApplicationDraft>>
   list(): Promise<ApplicationReply<JobApplication[]>>

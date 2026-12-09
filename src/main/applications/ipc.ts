@@ -91,6 +91,14 @@ export function registerApplicationsIpc(
     }
   })
 
+  handle('applications:draft:get', value =>
+    execute(db => db.getDraft(
+      z.string().uuid().parse(value)
+    )))
+
+  handle('applications:draft:save', value =>
+    execute(db => db.saveDraft(value)))
+
   handle('applications:list', () =>
     execute(db => db.list()))
 

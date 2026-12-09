@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { applicationPackage } from '../../shared/application-package'
 import {
   Briefcase, Plus, Search, Play, Pencil, Trash2,
 } from 'lucide-react'
@@ -53,6 +54,102 @@ export function ApplicationsPanel({
   const [draft, setDraft] = useState<ApplicationDraft>()
   const [copied, setCopied] = useState(false)
 
+  const [draftOrigin, setDraftOrigin] = useState<{
+    language: 'fr' | 'en'
+    document: string
+  }>()
+
+  const [draftSavedAt, setDraftSavedAt] = useState<number>()
+  const [staleDraft, setStaleDraft] = useState(false)
+
+  async function openDraft(job: JobApplication) {
+    setBusy(true)
+    setError('')
+    setDraftJob(job)
+    setDraft(undefined)
+    setDraftOrigin(undefined)
+    setDraftSavedAt(undefined)
+    setStaleDraft(false)
+    setDraftConsent(false)
+    setCopied(false)
+
+    try {
+      const result = await api.applications.getDraft(job.id)
+
+      if (!result.ok) {
+        setError(result.message)
+        return
+      }
+
+      if (result.value) {
+        const saved = result.value
+
+        setDraft(saved.draft)
+        setDraftLanguage(saved.language)
+        setDraftDocument(saved.document)
+
+        setDraftOrigin({
+          language: saved.language,
+          document: saved.document,
+        })
+
+        setDraftSavedAt(saved.savedAt)
+        setStaleDraft(saved.jobUpdatedAt !== job.updatedAt)
+      }
+    } catch {
+      setError('Could not restore the saved draft.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function persistDraft() {
+    if (!draftJob || !draft || !draftOrigin) return
+
+    setBusy(true)
+    setError('')
+
+    try {
+      const result = await api.applications.saveDraft({
+        id: draftJob.id,
+        expectedJobUpdatedAt: draftJob.updatedAt,
+        language: draftOrigin.language,
+        document: draftOrigin.document,
+        draft,
+      })
+
+      if (result.ok) {
+        setDraft(result.value.draft)
+        setDraftSavedAt(result.value.savedAt)
+        setStaleDraft(false)
+      } else {
+        setError(
+          result.message +
+          ' Reopen the opportunity if it has changed.'
+        )
+      }
+    } catch {
+      setError('Could not save the application draft.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copyPackage() {
+    if (!draftJob || !draft || !draftOrigin) return
+
+    try {
+      await navigator.clipboard.writeText(
+        applicationPackage(
+          draftJob, draft, draftOrigin.language,
+        )
+      )
+      setCopied(true)
+    } catch {
+      setError('Clipboard unavailable.')
+    }
+  }
+
   async function prepareApplication() {
     if (!draftJob || !draftConsent || !selectedModel) return
 
@@ -70,7 +167,15 @@ export function ApplicationsPanel({
         consent: true,
       })
 
-      if (result.ok) setDraft(result.value)
+      if (result.ok) {
+        setDraft(result.value)
+        setDraftOrigin({
+          language: draftLanguage,
+          document: draftDocument,
+        })
+        setDraftSavedAt(undefined)
+        setStaleDraft(false)
+      }
       else setError(result.message)
     } catch {
       setError('Could not prepare the application.')
@@ -444,8 +549,24 @@ export function ApplicationsPanel({
       </div>
 
       {draft && <>
+        {staleDraft && <p role="alert" className="memory-error">
+          This opportunity changed after the draft was saved.
+          Review the content before saving or using it.
+        </p>}
+
+        <p className="memory-count">
+          {draftSavedAt
+            ? 'Saved locally · ' +
+              new Date(draftSavedAt).toLocaleString()
+            : 'Unsaved changes'}
+          {draftOrigin
+            ? ' · ' + draftOrigin.language.toUpperCase()
+            : ''}
+        </p>
+
         <label>Motivation letter
           <textarea rows={16}
+            disabled={busy}
             maxLength={4000}
             value={draft.letter}
             onChange={e => {
@@ -453,6 +574,7 @@ export function ApplicationsPanel({
                 ...draft,
                 letter: e.target.value,
               })
+              setDraftSavedAt(undefined)
               setCopied(false)
             }} />
         </label>
@@ -474,10 +596,27 @@ export function ApplicationsPanel({
           </ul>
         </>}
 
-        <button className="memory-primary"
-          onClick={() => void copyDraft()}>
-          {copied ? 'Copied' : 'Copy motivation letter'}
-        </button>
+        <div className="memory-actions">
+          <button className="memory-primary"
+            disabled={busy || !draftOrigin}
+            onClick={() => void persistDraft()}>
+            Save draft locally
+          </button>
+
+          <button disabled={busy}
+            onClick={() => void copyDraft()}>
+            Copy letter
+          </button>
+
+          <button disabled={busy || !draftOrigin}
+            onClick={() => void copyPackage()}>
+            Copy full package
+          </button>
+        </div>
+
+        {copied && <p className="memory-count">
+          Copied to clipboard.
+        </p>}
 
         <p className="memory-count">
           Review the draft for accuracy before using it.
@@ -532,12 +671,7 @@ export function ApplicationsPanel({
           <p>{job.url}</p>
           {job.notes && <p>{job.notes}</p>}
           <button disabled={busy}
-            onClick={() => {
-              setDraftJob(job)
-              setDraft(undefined)
-              setDraftConsent(false)
-              setCopied(false)
-            }}>
+            onClick={() => void openDraft(job)}>
             Prepare application
           </button>
         </article>

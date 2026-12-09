@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { applicationStatuses } from '../../shared/applications'
 import type {
   ApplicationInput, JobApplication, ApplicationStatus,
+  SavedApplicationDraft,
 } from '../../shared/applications'
 
 export class DuplicateApplication extends Error {}
@@ -44,6 +45,24 @@ export const applicationSchema = z.object({
   notes: z.string().trim().max(12000),
 }).strict()
 
+export const savedDraftInputSchema = z.strictObject({
+  id: z.string().uuid(),
+  expectedJobUpdatedAt: z.number().int().nonnegative(),
+  language: z.enum(['fr', 'en']),
+  document: z.string().max(200).refine(
+    value => !/[\[\],\r\n]/.test(value)
+  ),
+  draft: z.strictObject({
+    letter: z.string().trim().min(20).max(4000),
+    strengths: z.array(
+      z.string().trim().min(1).max(300)
+    ).max(6),
+    unknowns: z.array(
+      z.string().trim().min(1).max(300)
+    ).max(8),
+  }),
+})
+
 export function openApplications(root: string) {
   const directory = join(root, 'applications')
   mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -56,6 +75,7 @@ export function openApplications(root: string) {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA secure_delete = ON;
+    PRAGMA foreign_keys = ON;
 
     CREATE TABLE IF NOT EXISTS applications (
       id TEXT PRIMARY KEY,
@@ -71,6 +91,16 @@ export function openApplications(root: string) {
 
     CREATE INDEX IF NOT EXISTS applications_status
       ON applications(status);
+
+    CREATE TABLE IF NOT EXISTS application_drafts (
+      application_id TEXT PRIMARY KEY
+        REFERENCES applications(id) ON DELETE CASCADE,
+      job_updated_at INTEGER NOT NULL,
+      language TEXT NOT NULL,
+      document TEXT NOT NULL,
+      draft_json TEXT NOT NULL,
+      saved_at INTEGER NOT NULL
+    );
   `)
 
   const project = (
@@ -114,7 +144,7 @@ export function openApplications(root: string) {
       const result = db.prepare(`
         UPDATE applications SET
           company = ?, title = ?, location = ?,
-          url = ?, status = ?, notes = ?, updated_at = ?
+          url = ?, status = ?, notes = ?, updated_at = MAX(updated_at + 1, ?)
         WHERE id = ?
       `).run(
         input.company, input.title, input.location,
@@ -139,6 +169,70 @@ export function openApplications(root: string) {
     ).get(id)!)
   }
 
+  function getDraft(id: string): SavedApplicationDraft | null {
+    const key = z.string().uuid().parse(id)
+
+    const row = db.prepare(`
+      SELECT * FROM application_drafts
+      WHERE application_id = ?
+    `).get(key)
+
+    if (!row) return null
+
+    const parsed = savedDraftInputSchema.parse({
+      id: String(row.application_id),
+      expectedJobUpdatedAt: Number(row.job_updated_at),
+      language: row.language,
+      document: row.document,
+      draft: JSON.parse(String(row.draft_json)),
+    })
+
+    return {
+      id: parsed.id,
+      jobUpdatedAt: parsed.expectedJobUpdatedAt,
+      language: parsed.language,
+      document: parsed.document,
+      draft: parsed.draft,
+      savedAt: Number(row.saved_at),
+    }
+  }
+
+  function saveDraft(raw: unknown): SavedApplicationDraft {
+    const input = savedDraftInputSchema.parse(raw)
+    const now = Date.now()
+
+    const result = db.prepare(`
+      INSERT INTO application_drafts (
+        application_id, job_updated_at,
+        language, document, draft_json, saved_at
+      )
+      SELECT id, updated_at, ?, ?, ?, ?
+      FROM applications
+      WHERE id = ? AND updated_at = ?
+      ON CONFLICT(application_id) DO UPDATE SET
+        job_updated_at = excluded.job_updated_at,
+        language = excluded.language,
+        document = excluded.document,
+        draft_json = excluded.draft_json,
+        saved_at = excluded.saved_at
+    `).run(
+      input.language,
+      input.document,
+      JSON.stringify(input.draft),
+      now,
+      input.id,
+      input.expectedJobUpdatedAt,
+    )
+
+    if (Number(result.changes) !== 1) {
+      throw new Error(
+        'The opportunity changed or no longer exists.'
+      )
+    }
+
+    return getDraft(input.id)!
+  }
+
   function remove(id: string): boolean {
     return Number(db.prepare(
       'DELETE FROM applications WHERE id = ?'
@@ -146,7 +240,7 @@ export function openApplications(root: string) {
   }
 
   return {
-    list, save, remove,
+    list, save, remove, getDraft, saveDraft,
     close: () => db.close(),
   }
 }
