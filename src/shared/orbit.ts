@@ -1,3 +1,4 @@
+import type { SchedulerAPI } from './scheduler'
 import type { ApplicationsAPI } from './applications'
 import type { MemoryAPI } from './memory'
 import type { AgentAPI } from './agent'
@@ -46,6 +47,7 @@ export interface OrbitAPI {
   agent: AgentAPI
   memory: MemoryAPI
   applications: ApplicationsAPI
+  scheduler: SchedulerAPI
   state(): Promise<AccountState>
   signIn(): Promise<void>
   cancelSignIn(): Promise<void>

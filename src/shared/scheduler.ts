@@ -67,6 +67,29 @@ export type SchedulerReply<T> =
   | { ok: true; value: T }
   | { ok: false; message: string }
 
+export interface SchedulerState {
+  campaigns: Campaign[]
+  active: CampaignRun | null
+}
+
+export interface SchedulerAPI {
+  state(): Promise<SchedulerReply<SchedulerState>>
+
+  save(input: CampaignInput):
+    Promise<SchedulerReply<Campaign>>
+
+  setEnabled(input: {
+    id: string
+    enabled: boolean
+  }): Promise<SchedulerReply<Campaign>>
+
+  remove(id: string):
+    Promise<SchedulerReply<boolean>>
+
+  history(id: string):
+    Promise<SchedulerReply<CampaignRun[]>>
+}
+
 export function nextCampaignTime(
   previous: number,
   now: number,

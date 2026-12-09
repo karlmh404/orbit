@@ -11,6 +11,23 @@ function subscribe<T>(channel: string, listener: (value: T) => void) {
 }
 
 const api: OrbitAPI = {
+  scheduler: {
+    state: () =>
+      ipcRenderer.invoke('scheduler:state'),
+
+    save: input =>
+      ipcRenderer.invoke('scheduler:save', input),
+
+    setEnabled: input =>
+      ipcRenderer.invoke('scheduler:set-enabled', input),
+
+    remove: id =>
+      ipcRenderer.invoke('scheduler:remove', id),
+
+    history: id =>
+      ipcRenderer.invoke('scheduler:history', id),
+  },
+
   applications: {
     confirmSubmission: input =>
       ipcRenderer.invoke(

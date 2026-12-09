@@ -1,5 +1,6 @@
 import { registerApplicationsIpc } from './applications/ipc'
 import { createScheduler } from './scheduler/runner'
+import { registerSchedulerIpc } from './scheduler/ipc'
 import { retrieveTaskMemory } from './memory/retrieval'
 import { registerMemoryIpc } from './memory/ipc'
 import { app, BrowserWindow, ipcMain, Menu, safeStorage, shell } from 'electron'
@@ -143,6 +144,8 @@ async function start() {
         session.models.some(({ slug }) => slug === model)
     },
   })
+
+  registerSchedulerIpc(handle, scheduler.store)
 
   window.on('close', scheduler.dispose)
   window.on('close', agent.dispose)

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CampaignsPanel } from './campaigns'
 import { SubmissionPanel } from './application-submission'
 import {
   canRecordSubmission,
@@ -421,6 +422,8 @@ export function ApplicationsPanel({
         Research only. No application submissions or file uploads.
       </p>
     </section>
+
+    <CampaignsPanel api={api} account={account} />
 
     {!!latest?.evidence.length && <section className="memory-editor">
       <h2>Latest verified research evidence</h2>
