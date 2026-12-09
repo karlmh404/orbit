@@ -110,17 +110,23 @@ const formValuesSchema = z.strictObject({
     value => Boolean(safeFormURL(value))
   ),
   coverLetter: fieldText(4000),
-}).partial().refine(
-  value => Object.keys(value).length > 0
-)
+}).partial()
 
 const nativeFormSchema = z.strictObject({
   url: z.string().max(2000).refine(
     value => Boolean(safeFormURL(value))
   ),
   values: formValuesSchema,
+  attachment: z.strictObject({
+    documentId: z.string().uuid(),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    consent: z.literal(true),
+  }).optional(),
   consent: z.literal(true),
-})
+}).refine(value =>
+  Object.keys(value.values).length > 0 ||
+  Boolean(value.attachment)
+)
 
 export type NativeFormTask = z.infer<typeof nativeFormSchema>
 
@@ -129,10 +135,12 @@ const prefix = '[orbit-form] '
 export function makeFormObjective(
   url: string,
   values: FormValues,
+  attachment?: NativeFormTask['attachment'],
 ): string {
   const task = nativeFormSchema.parse({
     url: safeFormURL(url),
     values,
+    attachment,
     consent: true,
   })
 

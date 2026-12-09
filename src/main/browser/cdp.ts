@@ -4,7 +4,7 @@ import { BrowserFault } from './errors'
 import { createPageWorld } from './page-world'
 import type { Tab } from './tabs'
 
-export type PagePolicy = 'application_prepare' | 'observe' | 'cookie_reject' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved'
+export type PagePolicy = 'application_attachment' | 'application_prepare' | 'observe' | 'cookie_reject' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved'
 
 interface World { revision: number; objectId: string }
 const worlds = new WeakMap<Tab, World>()
@@ -29,7 +29,12 @@ function debuggerFor(tab: Tab) {
 }
 
 export async function pageAction<T>(tab: Tab, action: string,
-  payload: { tabId?: string; ref?: string; text?: string; label?: string; x?: number; y?: number; agent?: PagePolicy }, signal: AbortSignal, deadline: number): Promise<T> {
+  payload: { tabId?: string; ref?: string; text?: string; label?: string; x?: number; y?: number; attachment?: {
+    origin: string
+    name: string
+    base64: string
+    size: number
+  }; agent?: PagePolicy }, signal: AbortSignal, deadline: number): Promise<T> {
   const revision = tab.revision
   if (payload.ref && !payload.ref.startsWith(`${tab.id}:${revision}:`)) {
     throw new BrowserFault('stale_reference', 'This reference belongs to a different tab or document. Observe the page again.')

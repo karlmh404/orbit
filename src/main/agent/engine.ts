@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { identifyCVControl } from '../../shared/application-attachment'
 import { authorizeApplicationField } from './application-permissions'
 import {
   formFields, formLabels, parseFormObjective,
@@ -53,6 +54,8 @@ interface Dependencies {
 interface Session {
   formTask?: NativeFormTask
   formOpened?: boolean
+  attachmentAttempted?: boolean
+  attachmentVerified?: boolean
   run: AgentRun
   scope: scopeFactory
   env: AgentEnvironment
@@ -505,6 +508,10 @@ export function createAgent(deps: Dependencies) {
       `Fill approved ${formLabels[field]}`
     )
 
+    if (form.attachment) {
+      session.run.criteria.push('Attach approved CV locally')
+    }
+
     session.run.verified = 0
 
     log(
@@ -616,22 +623,92 @@ export function createAgent(deps: Dependencies) {
       }
     }
 
-    const missing = fields.filter(field =>
-      !verified.has(field)
-    )
+    if (form.attachment &&
+        !session.attachmentAttempted &&
+        session.env.attachCV &&
+        session.run.actions + 2 <= session.run.budgets.actions &&
+        sameFormOrigin(session.env.url(), form.url)) {
+
+      const record = await observe(session, signal)
+
+      if (
+        record &&
+        !record.page.obstacle &&
+        !record.page.intervention
+      ) {
+        const control = identifyCVControl(
+          record.page.elements
+        )
+
+        if (control) {
+          session.attachmentAttempted = true
+          session.run.actions++
+
+          log(
+            session, 'state',
+            'Attaching the explicitly approved local PDF.',
+          )
+
+          try {
+            const attached = await session.env.attachCV({
+              ref: control.ref,
+              origin: new URL(form.url).origin,
+              documentId: form.attachment.documentId,
+              sha256: form.attachment.sha256,
+            }, AbortSignal.any([
+              signal,
+              AbortSignal.timeout(10_000),
+            ]))
+
+            signal.throwIfAborted()
+
+            if (attached) {
+              session.attachmentVerified = true
+
+              log(
+                session, 'verification',
+                'The native file input retained the selected PDF. Server upload is not verified.',
+              )
+            }
+          } catch {
+            signal.throwIfAborted()
+
+            log(
+              session, 'state',
+              'Attachment could not be verified. Review manually; Orbit will not retry.',
+            )
+          }
+        }
+      }
+    }
+
+    const missing: string[] = fields
+      .filter(field => !verified.has(field))
+      .map(field => formLabels[field])
+
+    if (form.attachment) {
+      if (session.attachmentVerified) {
+        session.run.verified++
+      } else {
+        missing.push('CV attachment')
+      }
+    }
 
     if (missing.length) {
       finish(
         session, 'failed',
         `${verified.size} field(s) verified at entry. ` +
-        `Review manually: ${missing.map(field => formLabels[field]).join(', ')}. ` +
+        `Review manually: ${missing.join(', ')}. ` +
         'No submission was performed.',
       )
     } else {
       finish(
         session, 'completed',
         `${verified.size} approved field(s) verified at entry. ` +
-        'Review the complete form manually. No submission was performed.',
+        (session.attachmentVerified
+          ? 'CV attached locally; server upload is unverified. '
+          : '') +
+        'Review the complete form manually. Orbit did not activate a submission control.',
       )
     }
   }

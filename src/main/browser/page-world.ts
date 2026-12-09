@@ -190,7 +190,12 @@ export function createPageWorld(prefix: string) {
   const fail = (code: string, message: string) => ({ ok: false, error: { code, message } })
   const ok = (value: unknown) => ({ ok: true, value })
 
-  function run(action: string, payload: { ref?: string; text?: string; label?: string; x?: number; y?: number; agent?: 'application_prepare' | 'observe' | 'cookie_reject' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved' }, deadline: number) {
+  function run(action: string, payload: { ref?: string; text?: string; label?: string; x?: number; y?: number; attachment?: {
+    origin: string
+    name: string
+    base64: string
+    size: number
+  }; agent?: 'application_attachment' | 'application_prepare' | 'observe' | 'cookie_reject' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved' }, deadline: number) {
     if (Date.now() >= deadline) return fail('timeout', 'The browser operation timed out.')
     if (action === 'observe') return ok(observe(payload.agent === 'observe'))
     if (action === 'scroll') {
@@ -205,6 +210,158 @@ export function createPageWorld(prefix: string) {
       element.matches(selector) && semantics(element) === entry?.semantics
     if (!element || !stillCurrent()) return fail('stale_reference', 'The referenced element changed or was removed. Observe the page again.')
     if (!eligible(element) || disabled(element)) return fail('not_interactive', 'The referenced element is hidden or disabled.')
+    if (action === 'attach_cv') {
+      const attachment = payload.attachment
+
+      if (
+        payload.agent !== 'application_attachment' ||
+        !attachment ||
+        location.origin !== attachment.origin ||
+        location.protocol !== 'https:' ||
+        !(element instanceof HTMLInputElement) ||
+        element.type !== 'file' ||
+        element.files?.length ||
+        attachment.size < 1 ||
+        attachment.size > 5 * 1024 * 1024 ||
+        attachment.base64.length > 7_000_000 ||
+        !/^[^\\/\x00-\x1f]+\.pdf$/i.test(attachment.name)
+      ) {
+        return fail(
+          'not_interactive',
+          'The CV attachment was not authorized.'
+        )
+      }
+
+      const normalizedLabel = (node: Element) =>
+        label(node).normalize('NFKD')
+          .replace(/\p{M}/gu, '')
+          .toLowerCase()
+          .replace(/[^\p{L}\p{N}]+/gu, ' ')
+          .replace(/\b(required|optional|obligatoire|facultatif)\b/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+
+      const allowedLabels = [
+        'cv', 'resume', 'curriculum vitae',
+        'upload cv', 'upload resume',
+        'attach cv', 'attach resume',
+        'cv pdf', 'resume pdf',
+        'deposer votre cv', 'joindre votre cv',
+        'telecharger votre cv', 'votre cv',
+      ]
+
+      const candidates = [...document.querySelectorAll(
+        'input[type=file]'
+      )].filter(node =>
+        eligible(node) &&
+        !disabled(node) &&
+        allowedLabels.includes(normalizedLabel(node))
+      )
+
+      if (candidates.length !== 1 ||
+          candidates[0] !== element) {
+        return fail(
+          'not_interactive',
+          'The CV attachment field is missing or ambiguous.'
+        )
+      }
+
+      const accepted = element.accept.toLowerCase()
+        .split(',')
+        .map(value => value.trim())
+        .filter(Boolean)
+
+      if (
+        accepted.length &&
+        !accepted.some(value =>
+          ['.pdf', 'application/pdf', '*/*'].includes(value)
+        )
+      ) {
+        return fail(
+          'unsupported_element',
+          'This control does not accept PDF documents.'
+        )
+      }
+
+      const current = observe(true)
+
+      if (current.intervention || current.obstacle) {
+        return fail(
+          'not_interactive',
+          'Complete the website intervention manually.'
+        )
+      }
+
+      const decoded = atob(attachment.base64)
+
+      if (decoded.length !== attachment.size) {
+        return fail(
+          'invalid_arguments',
+          'PDF content length did not match.'
+        )
+      }
+
+      const bytes = Uint8Array.from(
+        decoded, char => char.charCodeAt(0)
+      )
+
+      const file = new File(
+        [bytes],
+        attachment.name,
+        { type: 'application/pdf' }
+      )
+
+      const transfer = new DataTransfer()
+      transfer.items.add(file)
+
+      if (
+        !stillCurrent() ||
+        !eligible(element) ||
+        disabled(element) ||
+        location.origin !== attachment.origin
+      ) {
+        return fail(
+          'stale_reference',
+          'The upload control changed.'
+        )
+      }
+
+      element.files = transfer.files
+
+      const matches = () =>
+        element.files?.length === 1 &&
+        element.files[0] === file &&
+        element.files[0].name === attachment.name &&
+        element.files[0].size === attachment.size
+
+      if (!matches()) {
+        return fail(
+          'not_interactive',
+          'The file input did not retain the PDF.'
+        )
+      }
+
+      element.dispatchEvent(new Event('input', {
+        bubbles: true,
+        composed: true,
+      }))
+
+      if (stillCurrent()) {
+        element.dispatchEvent(new Event('change', {
+          bubbles: true,
+        }))
+      }
+
+      if (!stillCurrent() || !matches()) {
+        return fail(
+          'not_interactive',
+          'Attachment status is uncertain. Review manually.'
+        )
+      }
+
+      return ok({ attached: true })
+    }
+
     if (payload.agent) {
       const current = interaction(element)
       const fixture = location.origin === 'http://127.0.0.1:4179' && location.pathname === '/' &&

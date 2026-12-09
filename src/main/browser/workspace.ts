@@ -1,4 +1,7 @@
 import type { BrowserWindow } from 'electron'
+import { pageAction } from './cdp'
+import { openDocuments } from '../memory/documents'
+import { safePDFName } from '../memory/export'
 import type { BrowserControl, BrowserResult, BrowserShortcut, BrowserState } from '../../shared/browser'
 import { BrowserFault, failure } from './errors'
 import { browserNavigation } from './navigation'
@@ -98,6 +101,72 @@ export async function createWorkspace(window: BrowserWindow, config: {
     state, execute: tools.execute, control,
     agent: {
       execute: tools.execute,
+
+      async attachCV(input: {
+        tabId: string
+        ref: string
+        origin: string
+        documentId: string
+        sha256: string
+      }, signal: AbortSignal) {
+        signal.throwIfAborted()
+
+        const tab = tabs.get(input.tabId)
+
+        if (
+          !agentLocked ||
+          tab.security !== agentSession ||
+          tabs.list().activeId !== tab.id ||
+          new URL(tab.address).origin !== input.origin
+        ) {
+          throw new BrowserFault(
+            'not_interactive',
+            'The approved application tab is unavailable.'
+          )
+        }
+
+        const library = openDocuments(config.userData)
+        let pdf: ReturnType<typeof library.readPDF>
+
+        try {
+          pdf = library.readPDF(input.documentId)
+        } finally {
+          library.close()
+        }
+
+        if (
+          pdf.sha256 !== input.sha256 ||
+          pdf.content.length > 5 * 1024 * 1024
+        ) {
+          throw new BrowserFault(
+            'invalid_arguments',
+            'The selected PDF changed or exceeds 5 MB.'
+          )
+        }
+
+        signal.throwIfAborted()
+
+        const result = await pageAction<{
+          attached: boolean
+        }>(
+          tab,
+          'attach_cv',
+          {
+            ref: input.ref,
+            agent: 'application_attachment',
+            attachment: {
+              origin: input.origin,
+              name: safePDFName(pdf.name),
+              base64: pdf.content.toString('base64'),
+              size: pdf.content.length,
+            },
+          },
+          signal,
+          Date.now() + 8000,
+        )
+
+        return result.attached === true
+      },
       open: () => tools.openAgentTab(agentSession),
       lock(policy?: import('./session').AutomationNetwork) {
         agentLocked = !!policy

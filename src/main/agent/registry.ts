@@ -25,6 +25,13 @@ export interface AgentTool {
 
 export interface AgentEnvironment {
   registry: ToolRegistry
+
+  attachCV?(input: {
+    ref: string
+    origin: string
+    documentId: string
+    sha256: string
+  }, signal: AbortSignal): Promise<boolean>
   initialize(signal: AbortSignal): Promise<void>
   lock(locked: boolean): void
   url(): string
@@ -177,6 +184,23 @@ export function createAgentEnvironment(browser: Workspace, scope: ReturnType<typ
         permission: risk === 'read_only' ? 'browser_read' : 'browser_interact',
         execute: (args, signal, policy) => execute(name, args, signal, policy) }
     })),
+    async attachCV(input, signal) {
+      const tab = active()
+
+      if (
+        !tab ||
+        new URL(tab.url).origin !== input.origin
+      ) return false
+
+      scope.prepare(input.origin)
+      scope.allowSubmission()
+
+      return browser.agent.attachCV({
+        ...input,
+        tabId: tab.id,
+      }, signal)
+    },
+
     async initialize(signal) {
       await browser.agent.reset()
       signal.throwIfAborted()

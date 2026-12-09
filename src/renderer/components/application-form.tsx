@@ -29,6 +29,8 @@ export function ApplicationFormPanel({
     useState<MemoryDocument[]>([])
 
   const [selectedCV, setSelectedCV] = useState('')
+  const [attachmentConsent, setAttachmentConsent] =
+    useState(false)
 
   useEffect(() => {
     let active = true
@@ -155,9 +157,20 @@ export function ApplicationFormPanel({
         if (value) approved[field] = value
       }
 
+      const cv = cvDocuments.find(
+        item => item.id === selectedCV
+      )
+
       const objective = makeFormObjective(
         approvedURL,
         approved,
+        cv && attachmentConsent
+          ? {
+              documentId: cv.id,
+              sha256: cv.sha256,
+              consent: true,
+            }
+          : undefined,
       )
 
       const result = await api.agent.start({
@@ -201,6 +214,7 @@ export function ApplicationFormPanel({
         onChange={event => {
           setURL(event.target.value)
           setConsent(false)
+          setAttachmentConsent(false)
         }}
       />
     </label>
@@ -244,6 +258,7 @@ export function ApplicationFormPanel({
         onChange={event => {
           setSelectedCV(event.target.value)
           setConsent(false)
+          setAttachmentConsent(false)
         }}>
         <option value="">Select a saved PDF</option>
         {cvDocuments.map(item =>
@@ -259,9 +274,22 @@ export function ApplicationFormPanel({
       Export selected PDF
     </button>
 
+    {selectedCV && <label className="application-checkbox">
+      <input type="checkbox"
+        disabled={busy}
+        checked={attachmentConsent}
+        onChange={event => {
+          setAttachmentConsent(event.target.checked)
+          setConsent(false)
+        }}
+      />
+      I approve attaching this exact PDF to the selected website.
+      The website may process the file immediately.
+    </label>}
+
     <p className="memory-count">
-      Export preserves the original PDF.
-      No document is sent to the website automatically.
+      Native attachments support visible PDF-compatible CV fields
+      and files up to 5 MB. No AI file access.
     </p>
 
     <label>Cover letter
@@ -292,7 +320,7 @@ export function ApplicationFormPanel({
         }
       />
       I approve entering these values on this website.
-      No ChatGPT calls, uploads or submission.
+      No ChatGPT calls or automatic submission.
     </label>
 
     {message && <p role="status">{message}</p>}
@@ -305,10 +333,11 @@ export function ApplicationFormPanel({
       <button className="memory-primary"
         disabled={
           busy || !approvedURL || !consent ||
-          !Object.values(values).some(value => value.trim())
+          (!Object.values(values).some(value => value.trim()) &&
+            !(selectedCV && attachmentConsent))
         }
         onClick={() => void fill()}>
-        {busy ? 'Preparing…' : 'Fill approved fields'}
+        {busy ? 'Preparing…' : 'Prepare approved application'}
       </button>
     </div>
   </section>
