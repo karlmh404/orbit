@@ -1,0 +1,41 @@
+import { z } from 'zod'
+import { defaultBudgets } from '../../shared/agent'
+
+const text = (max: number) => z.string().trim().min(1).max(max)
+
+export const startSchema = z.strictObject({
+  objective: text(8000),
+  model: text(200),
+  budgets: z.strictObject({
+    actions: z.number().int().min(1).max(100),
+    minutes: z.number().int().min(1).max(30),
+    recoveries: z.number().int().min(0).max(5),
+  }).default(defaultBudgets),
+  allowedHosts: z.array(z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9.-]{0,252}$/)).max(12).default([]),
+})
+export type StartInput = z.output<typeof startSchema>
+
+export const commandSchema = z.discriminatedUnion('action', [
+  z.strictObject({ id: z.uuid(), action: z.enum(['pause', 'resume', 'stop']) }),
+  z.strictObject({ id: z.uuid(), action: z.enum(['approve', 'deny']), approvalId: z.uuid() }),
+])
+
+export const decisionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('plan'), steps: z.array(text(180)).min(1).max(8), criteria: z.array(text(180)).min(1).max(5) }),
+  z.strictObject({ kind: z.literal('replan'), steps: z.array(text(180)).min(1).max(8) }),
+  z.strictObject({ kind: z.literal('action'), tool: text(80), args: z.record(z.string(), z.unknown()) }),
+  z.strictObject({ kind: z.literal('complete'), evidence: z.array(z.strictObject({
+    criterion: z.number().int().min(1).max(5), observation: z.number().int().min(1), excerpt: text(440),
+  })).min(1).max(5) }),
+  z.strictObject({ kind: z.literal('pause'), reason: z.enum(['authentication', 'captcha', 'missing_information', 'website_restriction']) }),
+  z.strictObject({ kind: z.literal('fail'), reason: z.enum(['unavailable', 'insufficient_evidence', 'out_of_scope']) }),
+])
+export type Decision = z.infer<typeof decisionSchema>
+
+export function parseDecision(raw: string): Decision | undefined {
+  if (raw.length > 12_000) return
+  try {
+    const result = decisionSchema.safeParse(JSON.parse(raw))
+    if (result.success) return result.data
+  } catch { /* Invalid JSON is a recoverable model response. */ }
+}

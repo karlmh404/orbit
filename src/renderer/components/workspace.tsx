@@ -9,17 +9,17 @@ import { Settings } from './settings'
 
 const sections = [
   { id: 'workspace', label: 'Workspace', icon: Globe2 },
-  { id: 'tasks', label: 'Tasks', icon: ListTodo, empty: 'Tasks will appear here when the agent workspace is available.' },
+  { id: 'tasks', label: 'Tasks', icon: ListTodo },
   { id: 'memory', label: 'Memory', icon: BookOpen, empty: 'Saved facts, preferences and documents will appear here in a later milestone.' },
-  { id: 'history', label: 'History', icon: History, empty: 'Completed tasks and application history will appear here in a later milestone.' },
+  { id: 'history', label: 'History', icon: History },
   { id: 'settings', label: 'Settings', icon: Settings2 },
 ] as const
 export type Section = typeof sections[number]['id']
 type View = 'split' | 'browser' | 'chat'
 
-export function Workspace({ api, account, section, selectSection, settings, chat }: {
+export function Workspace({ api, account, section, selectSection, settings, chat, history, openAgent, taskId }: {
   api: OrbitAPI; account?: AccountState; section: Section; selectSection: (section: Section) => void;
-  settings: ReactNode; chat: ReactNode
+  settings: ReactNode; chat: ReactNode; history: ReactNode; openAgent(): void; taskId?: string
 }) {
   const [state, setState] = useState<BrowserState>()
   const [notice, setNotice] = useState<string>()
@@ -47,6 +47,10 @@ export function Workspace({ api, account, section, selectSection, settings, chat
     return () => { live = false; unsubscribe() }
   }, [api])
 
+  useEffect(() => {
+    if (taskId) setView('split')
+  }, [taskId])
+
   async function perform(action: () => Promise<BrowserResult<unknown>>) {
     const id = ++request.current
     setNotice(undefined)
@@ -66,6 +70,7 @@ export function Workspace({ api, account, section, selectSection, settings, chat
   useEffect(() => api.browser.onShortcut((action: BrowserShortcut) => {
     const browser = latest.current
     if (action === 'settings') { selectSection('settings'); return }
+    if (browser?.agentLocked) return
     if (action === 'address' || action === 'new-tab') {
       selectSection('workspace')
       if (view === 'chat') setView('split')
@@ -128,6 +133,10 @@ export function Workspace({ api, account, section, selectSection, settings, chat
 
       <div className="content">
         {section === 'settings' && <Settings browser={state} control={control} notice={notice}>{settings}</Settings>}
+        {section === 'history' && history}
+        {section === 'tasks' && <main className="future"><ListTodo size={32} /><h1>Browser tasks</h1>
+          <button className="secondary" onClick={openAgent}>{taskId ? 'Open current task' : 'Open Agent'}</button>
+        </main>}
         {'empty' in selected && <main className="future"><selected.icon size={32} /><h1>{selected.label}</h1><p>{selected.empty}</p></main>}
         <div ref={grid} className={`workspace-grid ${view}`} hidden={section !== 'workspace'}
           style={{ '--chat-width': `${chatWidth}px` } as CSSProperties}>

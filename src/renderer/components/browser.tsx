@@ -91,7 +91,7 @@ export function BrowserPane({ api, state, visible, resizing, addressRef, notice,
   }
 
   return <section className="browser-pane" aria-label="Browser workspace" hidden={!visible}>
-    <div className="tab-bar">
+    <div className="tab-bar" inert={!!state?.agentLocked}>
       <div className="tab-list" aria-label="Browser tabs">
         {tabs.map((item) => <BrowserTabButton key={item.id} tab={item} active={item.id === tab?.id} execute={execute} />)}
       </div>
@@ -99,7 +99,7 @@ export function BrowserPane({ api, state, visible, resizing, addressRef, notice,
         <Plus size={19} />
       </IconButton>
     </div>
-    <div className="browser-toolbar">
+    <div className="browser-toolbar" inert={!!state?.agentLocked}>
       <IconButton label="Back" disabled={!tab?.canGoBack} onClick={() => control({ action: 'back' })}><ArrowLeft size={17} /></IconButton>
       <IconButton label="Forward" disabled={!tab?.canGoForward} onClick={() => control({ action: 'forward' })}><ArrowRight size={17} /></IconButton>
       <IconButton label={tab?.loading ? 'Stop loading' : 'Reload'} disabled={!url && !tab?.loading}
@@ -122,7 +122,7 @@ export function BrowserPane({ api, state, visible, resizing, addressRef, notice,
     </div>
     {notice && <div className="browser-notice" role="status">{notice}</div>}
     <div className="browser-viewport" ref={viewport}>
-      {visible && !showingPage && <div className="browser-placeholder">
+      {visible && !showingPage && <div className="browser-placeholder" inert={!!state?.agentLocked}>
         {busy || !state ? <p role="status">{busy ? 'Clearing website data…' : 'Opening browser…'}</p> :
           state.login ? <SiteLogin key={state.login.id} login={state.login} control={control} /> :
           tab?.error ? <div className="welcome">
@@ -144,7 +144,7 @@ export function BrowserPane({ api, state, visible, resizing, addressRef, notice,
       </div>}
     </div>
     <footer className="browser-footer">
-      <span>{tab?.loading ? 'Loading page…' : tab?.error ? 'Page unavailable' : tab?.url ? 'Page ready' : 'New tab'}</span>
+      <span>{state?.agentLocked ? 'Agent controls browser' : tab?.loading ? 'Loading page…' : tab?.error ? 'Page unavailable' : tab?.url ? 'Page ready' : 'New tab'}</span>
       {state?.download && <span className="download-status" role="status">
         <ArrowDownToLine size={14} /> {state.download.name} · {state.download.status === 'pending' ? 'Download in progress' : state.download.status}
       </span>}

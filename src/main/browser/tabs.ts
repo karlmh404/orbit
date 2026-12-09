@@ -19,6 +19,7 @@ export interface Tab {
   view: WebContentsView
   contents: WebContents
   contentsId: number
+  security: BrowserSession
   revision: number
   address: string
   pendingAddress?: string
@@ -26,7 +27,7 @@ export interface Tab {
   login?: Login
 }
 
-export function createTabs(window: BrowserWindow, security: BrowserSession, publish: () => void,
+export function createTabs(window: BrowserWindow, defaultSecurity: BrowserSession, publish: () => void,
   shortcut: (action: BrowserShortcut) => void) {
   const tabs = new Map<string, Tab>()
   let active: string | null = null
@@ -37,7 +38,7 @@ export function createTabs(window: BrowserWindow, security: BrowserSession, publ
   let disposed = false
 
   const preferences: WebPreferences = {
-    session: security.partition, nodeIntegration: false, nodeIntegrationInSubFrames: false,
+    nodeIntegration: false, nodeIntegrationInSubFrames: false,
     contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false,
     allowRunningInsecureContent: false, navigateOnDragDrop: false, safeDialogs: true,
     disableHtmlFullscreenWindowResize: true,
@@ -104,7 +105,7 @@ export function createTabs(window: BrowserWindow, security: BrowserSession, publ
     if (!tabs.has(tab.id)) return
     const order = [...tabs.keys()]
     tabs.delete(tab.id)
-    security.forget(tab.contentsId)
+    tab.security.forget(tab.contentsId)
     cancelLogin(tab)
     if (active === tab.id) {
       const index = order.indexOf(tab.id)
@@ -114,16 +115,17 @@ export function createTabs(window: BrowserWindow, security: BrowserSession, publ
     if (closeContents && !tab.contents.isDestroyed()) tab.contents.close({ waitForBeforeUnload: false })
   }
 
-  function create(activate = true, opener?: Tab, guest?: WebContents): Tab {
+  function create(activate = true, opener?: Tab, guest?: WebContents, customSecurity?: BrowserSession): Tab {
+    const security = customSecurity ?? opener?.security ?? defaultSecurity
     if (suspended || disposed) throw new BrowserFault('busy', 'Browser tabs are temporarily unavailable.')
     if (tabs.size >= tabLimit) throw new BrowserFault('tab_limit', `Orbit supports up to ${tabLimit} open tabs.`)
     // Preserve Chromium's popup opener and session while applying the same security policy.
-    const view = guest ? new WebContentsView({ webContents: guest }) : new WebContentsView({ webPreferences: preferences })
+    const view = guest ? new WebContentsView({ webContents: guest }) : new WebContentsView({ webPreferences: { ...preferences, session: security.partition } })
     view.setBackgroundColor('#ffffff')
     view.setBounds(lastBounds)
     view.setVisible(false)
     const contents = view.webContents
-    const tab: Tab = { id: randomUUID(), view, contents, contentsId: contents.id, revision: 0, address: '' }
+    const tab: Tab = { id: randomUUID(), view, contents, contentsId: contents.id, security, revision: 0, address: '' }
     if (opener) security.inherit(contents.id, opener.contents.id)
     const allowed = (raw: string, subframe = false) => {
       if (raw === 'about:blank' || (subframe && raw === 'about:srcdoc')) return true
@@ -143,10 +145,10 @@ export function createTabs(window: BrowserWindow, security: BrowserSession, publ
       }
     })
     contents.setWindowOpenHandler(({ url, disposition }) => {
-      if (!allowed(url) || suspended || disposed || tabs.size >= tabLimit) return { action: 'deny' }
+      if (security.automated() || !allowed(url) || suspended || disposed || tabs.size >= tabLimit) return { action: 'deny' }
       return {
         action: 'allow', outlivesOpener: true,
-        overrideBrowserWindowOptions: { webPreferences: preferences },
+        overrideBrowserWindowOptions: { webPreferences: { ...preferences, session: security.partition } },
         createWindow: (options) => {
           // Electron 42 passes Chromium's existing guest here, although the
           // public callback type only declares BrowserWindow options.
@@ -207,7 +209,13 @@ export function createTabs(window: BrowserWindow, security: BrowserSession, publ
       changed()
     })
     contents.on('destroyed', () => remove(tab, false))
-    bindShortcuts(contents, shortcut)
+    contents.on('before-mouse-event', (event) => {
+      if (security.automated()) event.preventDefault()
+    })
+    contents.on('before-input-event', (event) => {
+      if (security.automated()) event.preventDefault()
+    })
+    bindShortcuts(contents, shortcut, security.automated)
     tabs.set(tab.id, tab)
     if (activate || !active) active = tab.id
     changed()
@@ -262,9 +270,9 @@ export function createTabs(window: BrowserWindow, security: BrowserSession, publ
 
 export type Tabs = ReturnType<typeof createTabs>
 
-export function bindShortcuts(contents: WebContents, dispatch: (shortcut: BrowserShortcut) => void) {
+export function bindShortcuts(contents: WebContents, dispatch: (shortcut: BrowserShortcut) => void, blocked = () => false) {
   contents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || input.isAutoRepeat || input.isComposing) return
+    if (blocked() || input.type !== 'keyDown' || input.isAutoRepeat || input.isComposing) return
     let action: BrowserShortcut | undefined
     const key = input.key.toLowerCase()
     if ((input.control || input.meta) && !input.alt) {

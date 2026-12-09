@@ -78,6 +78,7 @@ export function createAccount(
 
   return {
     snapshot: () => state,
+    chatBusy: () => !!active,
     initialize: () => changeAccount(() => client.getSession()),
     signIn: () => changeAccount(() => client.signIn({ reconsent: state.status === 'connected' })),
     disconnect: () => changeAccount(() => client.disconnect()),

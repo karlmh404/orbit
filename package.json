@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "build:siwc": "npm run build --prefix vendor/siwc/packages/local && npm run build --prefix vendor/siwc/packages/react",
     "test:browser": "node tests/browser.e2e.mjs",
-    "fixture:browser": "node tests/fixtures/browser.mjs"
+    "fixture:browser": "node tests/fixtures/browser.mjs",
+    "test:agent:browser": "node tests/run-agent-browser.mjs"
   },
   "keywords": [],
   "type": "module",

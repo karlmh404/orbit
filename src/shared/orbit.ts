@@ -1,3 +1,4 @@
+import type { AgentAPI } from './agent'
 import type { BrowserAPI } from './browser'
 
 export interface Model {
@@ -40,6 +41,7 @@ export type ChatResult =
 
 export interface OrbitAPI {
   browser: BrowserAPI
+  agent: AgentAPI
   state(): Promise<AccountState>
   signIn(): Promise<void>
   cancelSignIn(): Promise<void>

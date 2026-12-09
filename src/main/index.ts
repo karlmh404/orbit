@@ -9,6 +9,10 @@ import { chatGPTProvider } from './model-provider'
 import { chatRequest, requestId } from './requests'
 import { registerBrowserIpc } from './browser/ipc'
 import { bindShortcuts } from './browser/tabs'
+import { createAgent } from './agent/engine'
+import { appHistory } from './agent/history'
+import { registerAgentIpc } from './agent/ipc'
+import { createAgentEnvironment } from './agent/registry'
 import { createWorkspace } from './browser/workspace'
 import type { BrowserShortcut } from '../shared/browser'
 
@@ -64,7 +68,8 @@ async function start() {
   function send(channel: string, value: unknown) {
     if (!contents.isDestroyed() && contents.getURL() === trustedURL) contents.send(channel, value)
   }
-  const account = createAccount(client, chatGPTProvider(client), encryption.isAvailable,
+  const provider = chatGPTProvider(client)
+  const account = createAccount(client, provider, encryption.isAvailable,
     (state) => send('orbit:account', state))
 
   function handle(channel: string, run: (value: unknown) => unknown) {
@@ -75,16 +80,17 @@ async function start() {
     })
   }
   handle('orbit:state', account.snapshot)
-  handle('orbit:sign-in', account.signIn)
+  handle('orbit:sign-in', () => { if (!agent.busy()) return account.signIn() })
   handle('orbit:cancel-sign-in', account.cancelSignIn)
-  handle('orbit:disconnect', account.disconnect)
-  handle('orbit:models', account.refreshModels)
+  handle('orbit:disconnect', () => { if (!agent.busy()) return account.disconnect() })
+  handle('orbit:models', () => { if (!agent.busy()) return account.refreshModels() })
   handle('orbit:usage', () => shell.openExternal(CHATGPT_USAGE_URL).then(() => true, () => false))
   handle('orbit:stop', (value) => {
     const id = requestId.safeParse(value)
     if (id.success) account.stop(id.data)
   })
   handle('orbit:chat', (value) => {
+    if (agent.busy()) return { kind: 'failed', issue: { code: 'agent_busy', message: 'Pause or stop the active task before chatting.' } }
     const request = chatRequest.safeParse(value)
     if (!request.success) {
       return { kind: 'failed', issue: { code: 'invalid_request', message: 'The conversation exceeds the input limits or has an invalid format. Start a new chat and try again.' } }
@@ -99,6 +105,23 @@ async function start() {
   const browser = await createWorkspace(window, {
     trustedURL, userData: app.getPath('userData'), downloads: app.getPath('downloads'),
     publish: (state) => send('browser:update', state), shortcut: sendShortcut,
+  })
+  const agent = createAgent({
+    provider,
+    environment: (scope) => createAgentEnvironment(browser, scope),
+    store: appHistory(app.getPath('userData')),
+    available(model) {
+      const session = account.snapshot()
+      return session.sharing && !session.busy && !account.chatBusy() &&
+        session.models.some(({ slug }) => slug === model)
+    },
+    publish: (state) => send('agent:update', state),
+  })
+  registerAgentIpc(handle, agent)
+  window.on('close', agent.dispose)
+  contents.on('render-process-gone', () => {
+    const task = agent.snapshot()
+    if (task && agent.busy()) agent.command(task.id, 'pause')
   })
   registerBrowserIpc(handle, browser)
   bindShortcuts(contents, sendShortcut)

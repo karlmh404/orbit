@@ -252,6 +252,14 @@ try {
   await act('browser.navigate', { url: fixture.url })
   assert.match((await observe()).text, /No website session/)
   assert.deepEqual(await page.evaluate('window.orbit.state()'), accountBefore)
+  await page.evaluate("document.querySelector('.mode-selector button:last-child')?.click()")
+  await until(() => page.evaluate("!!document.querySelector('textarea[aria-label=\"Task objective\"]')"),
+    Boolean, 'Agent mode')
+  assert.equal(await page.evaluate("document.querySelector('.agent-form button[type=submit]')?.disabled"), true)
+  await ui('History')
+  await until(() => page.evaluate("document.querySelector('.settings-inner h1')?.textContent"),
+    (title) => title === 'Task history', 'persisted task history view')
+  assert.deepEqual(await page.evaluate('window.orbit.agent.history()'), [])
   await closeWindow()
   console.log('PASS website authentication, persisted browser sessions and settings, data clearing, zoom and native workspace resizing')
 } catch (error) {

@@ -23,10 +23,12 @@ export async function createWorkspace(window: BrowserWindow, config: {
     publish()
   })
   const tabs = createTabs(window, session, publish, config.shortcut)
-  const tools = createBrowserTools(tabs, session, prefs.engine)
+  const tools = createBrowserTools(tabs, prefs.engine)
+  const agentSession = createBrowserSession(config.downloads, config.trustedURL, () => {}, 'orbit-agent-browser')
+  let agentLocked = false
   const zooms = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200]
   function state(): BrowserState {
-    return { ...tabs.list(), engine: prefs.engine(), clearing, download, login: tabs.login() }
+    return { ...tabs.list(), agentLocked, engine: prefs.engine(), clearing, download, login: tabs.login() }
   }
   function publish() {
     if (!disposed) config.publish(state())
@@ -44,7 +46,7 @@ export async function createWorkspace(window: BrowserWindow, config: {
           tools.cancelAll()
           publish()
           try {
-            await tabs.reset(session.clear)
+            await tabs.reset(async () => { await Promise.all([session.clear(), agentSession.clear()]) })
           } finally {
             clearing = false
             download = undefined
@@ -74,7 +76,7 @@ export async function createWorkspace(window: BrowserWindow, config: {
           if (command.action === 'back' || command.action === 'forward') {
             const index = history.getActiveIndex() + (command.action === 'back' ? -1 : 1)
             const destination = webURL(history.getEntryAtIndex(index)?.url ?? '')
-            if (destination && !session.grant(tab.contents.id, destination)) {
+            if (destination && !tab.security.grant(tab.contents.id, destination)) {
               throw new BrowserFault('blocked_url', 'This history entry points to an Orbit service.')
             }
           }
@@ -94,6 +96,21 @@ export async function createWorkspace(window: BrowserWindow, config: {
   window.on('resize', tabs.layout)
   return {
     state, execute: tools.execute, control,
+    agent: {
+      execute: tools.execute,
+      open: () => tools.openAgentTab(agentSession),
+      lock(policy?: import('./session').AutomationNetwork) {
+        agentLocked = !!policy
+        agentSession.setAutomation(policy)
+        publish()
+      },
+      reset: async () => {
+        for (const tab of tabs.list().tabs) {
+          if (tabs.get(tab.id).security === agentSession) tabs.close(tab.id)
+        }
+        await agentSession.clear()
+      },
+    },
     bounds: tabs.setBounds,
     hide: tabs.clearBounds,
     dispose() {

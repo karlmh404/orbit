@@ -3,6 +3,7 @@ export function createPageWorld(prefix: string) {
   const selector = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[contenteditable=true],[contenteditable=""],[contenteditable=plaintext-only],[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=combobox],[role=textbox]'
   const ids = new WeakMap<Element, number>()
   const entries = new Map<number, { element: WeakRef<Element>; semantics: string }>()
+  const prepared = new WeakMap<Element, () => boolean>()
   let sequence = 0
 
   const tidy = (text: string, limit: number) => text.slice(0, limit * 3).replace(/\s+/g, ' ').trim().slice(0, limit)
@@ -49,10 +50,26 @@ export function createPageWorld(prefix: string) {
   }
 
   const disabled = (element: Element) => element.matches(':disabled') || !!element.closest('[aria-disabled=true]')
+  function interaction(element: Element): 'link' | 'prepare' | 'toggle' | 'review' | 'restricted' {
+    const details = [label(element), element.getAttribute('autocomplete'), element.getAttribute('name'),
+      element.getAttribute('aria-description'), element.closest('form')?.getAttribute('action')].join(' ')
+    const href = element instanceof HTMLAnchorElement ? element.href : ''
+    const caution = /\b(?:password|passcode|otp|mfa|captcha|verification code|one.time|secret|token|payment|credit card|bank|ssn|social security|passport|e.?mail|phone|address|purchase|checkout|pay|buy|delete|unsubscribe|transfer|sign.?in|log.?in|log.?out|sign.?up|register|account recovery|accept terms|authorize payment|finalize purchase|sign contract)\b/i
+    if (caution.test(details + ' ' + href) || element.matches('input[type=password],input[type=file],input[type=email],input[type=tel]')) return 'restricted'
+    if (element instanceof HTMLAnchorElement && /^https?:/.test(href) &&
+        !element.hasAttribute('download') && !element.hasAttribute('onclick') &&
+        !/[?&](?:action|delete|token|code)=/i.test(href)) return 'link'
+    if (element.matches('details > summary,input[type=checkbox],input[type=radio]') && !element.hasAttribute('onclick')) return 'toggle'
+    if (element.matches('input,textarea,select,[contenteditable]') && role(element) !== 'button') return 'prepare'
+    return 'review'
+  }
+
   const semantics = (element: Element) => JSON.stringify([
     element.localName, role(element), label(element), element.getAttribute('type'),
     element.id, element.getAttribute('name'), element.getAttribute('href'),
     element.getAttribute('formaction'), element.closest('form')?.getAttribute('action'),
+    element.closest('form')?.getAttribute('method'), element.getAttribute('formmethod'), interaction(element),
+    element instanceof HTMLAnchorElement ? element.href : undefined,
   ])
 
   function reference(element: Element) {
@@ -67,7 +84,14 @@ export function createPageWorld(prefix: string) {
     return `${prefix}:${id}`
   }
 
-  function observe() {
+  function observe(agent: boolean) {
+    const intervention = [...document.querySelectorAll('iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="challenges.cloudflare"],[data-sitekey]')]
+      .slice(0, 20).some(eligible) ? 'captcha' :
+      [...document.querySelectorAll('form input[type=password],input[autocomplete=one-time-code]')]
+        .slice(0, 20).some(eligible) ? 'authentication' : undefined
+    if (agent && intervention) {
+      return { title: '', url: location.origin, text: '', elements: [], truncated: false, intervention }
+    }
     const elements = []
     const root = document.body ?? document.documentElement
     let truncated = false
@@ -86,7 +110,8 @@ export function createPageWorld(prefix: string) {
           optionBudget -= count
           if (count < node.options.length) truncated = true
         }
-        elements.push({ ref: reference(node), role: role(node), label: label(node), disabled: disabled(node), options })
+        elements.push({ ref: reference(node), role: role(node), label: label(node), disabled: disabled(node),
+          options, interaction: interaction(node), preparationMatches: agent ? prepared.get(node)?.() : undefined })
       }
       if (node.nodeType === Node.TEXT_NODE && text.length < 4000) {
         const parent = node.parentElement
@@ -96,15 +121,15 @@ export function createPageWorld(prefix: string) {
       }
     }
     return { title: document.title.slice(0, 180), url: location.href.slice(0, 8192),
-      text: text.slice(0, 4000), elements, truncated: truncated || text.length >= 4000 }
+      text: text.slice(0, 4000), elements, intervention, position: { x: scrollX, y: scrollY }, truncated: truncated || text.length >= 4000 }
   }
 
   const fail = (code: string, message: string) => ({ ok: false, error: { code, message } })
   const ok = (value: unknown) => ({ ok: true, value })
 
-  function run(action: string, payload: { ref?: string; text?: string; label?: string; x?: number; y?: number }, deadline: number) {
+  function run(action: string, payload: { ref?: string; text?: string; label?: string; x?: number; y?: number; agent?: 'observe' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved' }, deadline: number) {
     if (Date.now() >= deadline) return fail('timeout', 'The browser operation timed out.')
-    if (action === 'observe') return ok(observe())
+    if (action === 'observe') return ok(observe(payload.agent === 'observe'))
     if (action === 'scroll') {
       window.scrollBy({ left: payload.x ?? 0, top: payload.y ?? 0, behavior: 'instant' })
       return ok({ x: window.scrollX, y: window.scrollY })
@@ -117,6 +142,21 @@ export function createPageWorld(prefix: string) {
       element.matches(selector) && semantics(element) === entry?.semantics
     if (!element || !stillCurrent()) return fail('stale_reference', 'The referenced element changed or was removed. Observe the page again.')
     if (!eligible(element) || disabled(element)) return fail('not_interactive', 'The referenced element is hidden or disabled.')
+    if (payload.agent) {
+      const current = interaction(element)
+      const fixture = location.origin === 'http://127.0.0.1:4179' && location.pathname === '/' &&
+        element instanceof HTMLButtonElement && !element.form && label(element) === 'Apply locally'
+      const permitted = action === 'click'
+        ? current !== 'restricted' && (payload.agent === 'approved' ||
+          (payload.agent === 'link' && current === 'link') || (payload.agent === 'toggle' && current === 'toggle') || (payload.agent === 'fixture' && fixture))
+        : payload.agent === 'prepare' && current === 'prepare'
+      if (!permitted) return fail('not_interactive', 'The element no longer meets the approved interaction policy.')
+    }
+
+    function preparedResult(changed: boolean, matches: () => boolean) {
+      if (payload.agent === 'prepare' && element) prepared.set(element, matches)
+      return ok({ ref, changed })
+    }
 
     switch (action) {
       case 'click': {
@@ -129,7 +169,9 @@ export function createPageWorld(prefix: string) {
         const right = Math.min(innerWidth, box.right), bottom = Math.min(innerHeight, box.bottom)
         const hit = right > left && bottom > top ? document.elementFromPoint((left + right) / 2, (top + bottom) / 2) : null
         if (!hit || !element.contains(hit)) return fail('not_interactive', 'The referenced element is covered or outside the viewport.')
-        element.click()
+        if (payload.agent === 'link' && element instanceof HTMLAnchorElement) {
+          location.assign(element.href)
+        } else element.click()
         return ok({ ref })
       }
       case 'type': {
@@ -143,6 +185,7 @@ export function createPageWorld(prefix: string) {
           if (disabled(element) || element.readOnly) return fail('not_interactive', 'The input became read-only or disabled.')
           const setValue = Object.getOwnPropertyDescriptor(prototype, 'value')?.set
           const previous = element.value
+          if (payload.agent === 'prepare' && previous === text) return preparedResult(false, () => element.value === text)
           setValue?.call(element, text)
           if (element.value !== text) {
             setValue?.call(element, previous)
@@ -150,14 +193,22 @@ export function createPageWorld(prefix: string) {
           }
           element.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
           if (stillCurrent()) element.dispatchEvent(new Event('change', { bubbles: true }))
-          return ok({ ref })
+          if (payload.agent === 'prepare' && (!stillCurrent() || element.value !== text)) {
+            return fail('not_interactive', 'The field did not retain the requested text. Observe the page again.')
+          }
+          return preparedResult(previous !== text, () => element.value === text)
         }
         if (element instanceof HTMLElement && element.isContentEditable) {
           element.focus({ preventScroll: true })
           if (!stillCurrent()) return fail('stale_reference', 'The referenced editor changed when focused.')
+          const changed = element.textContent !== text
+          if (payload.agent === 'prepare' && !changed) return preparedResult(changed, () => element.textContent === text)
           element.textContent = text
           element.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }))
-          return ok({ ref })
+          if (payload.agent === 'prepare' && (!stillCurrent() || element.textContent !== text)) {
+            return fail('not_interactive', 'The editor did not retain the requested text. Observe the page again.')
+          }
+          return preparedResult(changed, () => element.textContent === text)
         }
         break
       }
@@ -167,10 +218,15 @@ export function createPageWorld(prefix: string) {
         if (matches.length > 1) return fail('ambiguous_option', 'Multiple options have that label.')
         const option = matches[0]
         if (!option || option.disabled || option.closest('optgroup[disabled]')) return fail('not_interactive', 'That option is missing or disabled.')
+        const changed = element.selectedIndex !== option.index
+        if (payload.agent === 'prepare' && !changed) return preparedResult(changed, () => element.selectedOptions[0] === option)
         element.selectedIndex = option.index
         element.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
         if (stillCurrent()) element.dispatchEvent(new Event('change', { bubbles: true }))
-        return ok({ ref })
+        if (payload.agent === 'prepare' && (!stillCurrent() || element.selectedOptions[0] !== option)) {
+          return fail('not_interactive', 'The site did not retain the requested option. Observe the page again.')
+        }
+        return preparedResult(changed, () => element.selectedOptions[0] === option)
       }
     }
     return fail('unsupported_element', 'This browser operation does not support the referenced element.')

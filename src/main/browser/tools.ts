@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { BrowserCall, BrowserCommand, BrowserOutputs, BrowserResult, SearchEngine } from '../../shared/browser'
 import { pageAction, pressKey, screenshot } from './cdp'
+import type { PagePolicy } from './cdp'
 import { BrowserFault, failure } from './errors'
 import { navigate, waitForPage } from './navigation'
 import { toolSchema } from './schemas'
@@ -8,9 +9,11 @@ import type { BrowserSession } from './session'
 import type { Tab, Tabs } from './tabs'
 import { requireWebURL, searchURL } from './urls'
 
+type Options = { signal?: AbortSignal; pagePolicy?: PagePolicy }
+
 type Output = BrowserOutputs[BrowserCommand]
 
-export function createBrowserTools(tabs: Tabs, session: BrowserSession, engine: () => SearchEngine) {
+export function createBrowserTools(tabs: Tabs, engine: () => SearchEngine) {
   const running = new Map<string, AbortController>()
   const pending = new Set<AbortController>()
 
@@ -39,7 +42,7 @@ export function createBrowserTools(tabs: Tabs, session: BrowserSession, engine: 
 
   function go(tab: Tab, url: URL, caller?: AbortSignal, timeout = 25_000) {
     return bounded(tab, timeout, caller, true, async (signal) => {
-      try { await navigate(tab, url, session, signal) }
+      try { await navigate(tab, url, tab.security, signal) }
       catch (error) {
         if (!tab.contents.isDestroyed() && tab.address === url.href && !tab.contents.getURL() &&
             !tab.error && !signal.aborted) {
@@ -52,7 +55,7 @@ export function createBrowserTools(tabs: Tabs, session: BrowserSession, engine: 
     })
   }
 
-  async function dispatch(call: BrowserCall, caller?: AbortSignal): Promise<Output> {
+  async function dispatch(call: BrowserCall, caller?: AbortSignal, pagePolicy?: PagePolicy): Promise<Output> {
     switch (call.name) {
       case 'browser.list_tabs': return tabs.list()
       case 'browser.open_tab': {
@@ -80,7 +83,7 @@ export function createBrowserTools(tabs: Tabs, session: BrowserSession, engine: 
         return bounded(tab, 5_000, caller, true, async (signal, deadline) => {
           if (call.name === 'browser.press_key') return pressKey(tab, call.args.key, signal)
           if (call.name === 'browser.screenshot') return screenshot(tab, signal)
-          return pageAction<Output>(tab, call.name.slice('browser.'.length), call.args, signal, deadline)
+          return pageAction<Output>(tab, call.name.slice('browser.'.length), { ...call.args, agent: pagePolicy }, signal, deadline)
         })
       }
     }
@@ -96,14 +99,14 @@ export function createBrowserTools(tabs: Tabs, session: BrowserSession, engine: 
     return failure(error)
   }
 
-  async function execute<K extends BrowserCommand>(call: BrowserCall<K>, options?: { signal?: AbortSignal }): Promise<BrowserResult<BrowserOutputs[K]>>
-  async function execute(call: unknown, options?: { signal?: AbortSignal }): Promise<BrowserResult<Output>>
-  async function execute(call: unknown, options?: { signal?: AbortSignal }): Promise<BrowserResult<Output>> {
+  async function execute<K extends BrowserCommand>(call: BrowserCall<K>, options?: Options): Promise<BrowserResult<BrowserOutputs[K]>>
+  async function execute(call: unknown, options?: Options): Promise<BrowserResult<Output>>
+  async function execute(call: unknown, options?: Options): Promise<BrowserResult<Output>> {
     const parsed = toolSchema.safeParse(call)
     if (!parsed.success) return failure(new BrowserFault('invalid_arguments', 'The browser tool received invalid arguments.'))
     try {
       options?.signal?.throwIfAborted()
-      return { ok: true, value: await dispatch(parsed.data, options?.signal) }
+      return { ok: true, value: await dispatch(parsed.data, options?.signal, options?.pagePolicy) }
     } catch (error) { return toFailure(error, options?.signal) }
   }
 
@@ -114,6 +117,7 @@ export function createBrowserTools(tabs: Tabs, session: BrowserSession, engine: 
 
   return {
     execute,
+    openAgentTab: (security: BrowserSession) => tabs.describe(tabs.create(true, undefined, undefined, security)),
     async address(input: URL) {
       try {
         const tab = tabs.get()

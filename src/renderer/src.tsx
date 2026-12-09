@@ -6,6 +6,8 @@ import '@siwc/react/styles.css'
 import './styles.css'
 import { Workspace } from './components/workspace'
 import type { Section } from './components/workspace'
+import { AgentHistoryPanel, AgentPanel, useAgent } from './components/agent'
+import { terminalRun } from '../shared/agent'
 import { IconButton } from './components/icon-button'
 import type { AccountState, ChatResult, Message, OrbitAPI } from '../shared/orbit'
 
@@ -24,6 +26,10 @@ const api = window.orbit
 const bridgeError = 'Orbit could not reach its desktop process. Reopen the app and try again.'
 
 function App() {
+  const [mode, setMode] = useState<'chat' | 'agent'>('chat')
+  const task = useAgent(api.agent)
+  const taskActive = !!task && !terminalRun(task.status)
+  const taskLocked = taskActive && task.status !== 'paused'
   const [section, selectSection] = useState<Section>('workspace')
   const [account, setAccount] = useState<AccountState>()
   const [model, setModel] = useState('')
@@ -63,7 +69,7 @@ function App() {
   const ready = connected && account.sharing
   const awaitingSignIn = account?.status === 'connecting'
   const canReconnect = ['invalid_token', 'invalid_api_key', 'sharing_not_enabled', 'sign_in_required'].includes(account?.issue?.code ?? '')
-  const canSend = ready && selectedModel && !account.busy && !running && draft.trim()
+  const canSend = ready && selectedModel && !account.busy && !running && !taskLocked && draft.trim()
 
   async function run(action: () => Promise<unknown>) {
     setNotice(undefined)
@@ -129,9 +135,9 @@ function App() {
       {!account ? <p role="status">Checking connection…</p> : ready ? (
         <div className="account-actions">
           <ChatGPTUsageIndicator source="unknown" limitReached={account.limited} onManageUsage={() => void manageUsage()} />
-          {canReconnect && <button className="secondary" disabled={account.busy || running}
+          {canReconnect && <button className="secondary" disabled={account.busy || running || taskLocked}
             onClick={() => void run(api.signIn)}>Reconnect ChatGPT</button>}
-          <button className="secondary" disabled={account.busy || running} onClick={() => void run(async () => {
+          <button className="secondary" disabled={account.busy || running || taskLocked} onClick={() => void run(async () => {
             await api.disconnect()
             if (!(await api.state()).sharing) {
               setTurns([])
@@ -146,9 +152,9 @@ function App() {
             <p role="status">Complete sign-in in your browser, then return to Orbit.</p>
             <button className="secondary" onClick={() => void run(api.cancelSignIn)}>Cancel sign-in</button>
           </> : <>
-            <ContinueWithChatGPTButton appearance="black" disabled={!account.secureStorage || account.busy}
+            <ContinueWithChatGPTButton appearance="black" disabled={!account.secureStorage || account.busy || taskLocked}
               onClick={() => void run(api.signIn)} />
-            {connected && <button className="secondary" disabled={account.busy}
+            {connected && <button className="secondary" disabled={account.busy || taskLocked}
               onClick={() => void run(api.disconnect)}>Disconnect</button>}
           </>}
           <div className="security"><ShieldCheck size={16} /> Credentials are encrypted by your system keyring.</div>
@@ -158,11 +164,16 @@ function App() {
   )
   const conversation = <section className="chat-panel" aria-label="Conversation">
       <header className="conversation-title">
-        <h2><MessageSquare size={18} /> Conversation</h2>
-        <IconButton label="New chat" disabled={!turns.length || running}
-          onClick={() => { setTurns([]); setDraft(''); setNotice(undefined) }}><Plus size={18} /></IconButton>
+        <div className="mode-selector" aria-label="Conversation mode">
+          <button type="button" aria-pressed={mode === 'chat'} onClick={() => setMode('chat')}>Chat</button>
+          <button type="button" aria-pressed={mode === 'agent'} onClick={() => setMode('agent')}>Agent{taskActive && <span className="status-dot online" />}</button>
+        </div>
+        {mode === 'chat' && <IconButton label="New chat" disabled={!turns.length || running}
+          onClick={() => { setTurns([]); setDraft(''); setNotice(undefined) }}><Plus size={18} /></IconButton>}
       </header>
-      {ready ? <><div className="chat-header">
+      {mode === 'agent' ? <AgentPanel api={api.agent} task={task} account={account} model={selectedModel}
+        selectModel={setModel} chatRunning={running} settings={() => selectSection('settings')} /> :
+        ready ? <><div className="chat-header">
         <div className="model-controls">
           <label htmlFor="model">Model</label>
           <select id="model" value={selectedModel} disabled={!account.models.length || running}
@@ -174,6 +185,9 @@ function App() {
             title="Refresh models" aria-label="Refresh models" onClick={() => void run(api.refreshModels)}><RefreshCw size={16} /></button>
         </div>
       </div>
+      {taskLocked && <div className="chat-notice alert" role="status">Pause or stop the current task before chatting.
+        <button className="secondary" onClick={() => setMode('agent')}>Open Agent</button>
+      </div>}
       {notice && <div className="chat-notice alert" role="alert">{notice}</div>}
       <div className="feed" ref={feed} onScroll={(event) => {
         const node = event.currentTarget
@@ -212,7 +226,9 @@ function App() {
       </div>}
     </section>
   return <Workspace api={api} account={account} section={section} selectSection={selectSection}
-    settings={accountSettings} chat={conversation} />
+    settings={accountSettings} chat={conversation} taskId={taskActive ? task.id : undefined}
+    openAgent={() => { setMode('agent'); selectSection('workspace') }}
+    history={<AgentHistoryPanel api={api.agent} />} />
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

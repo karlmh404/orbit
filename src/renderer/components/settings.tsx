@@ -17,14 +17,14 @@ export function Settings({ browser, control, notice, children }: {
         <h2><Globe2 size={20} /> Browser</h2>
         <label className="setting-row">
           <span><strong>Search engine</strong><small>Used by the address bar and new tab search.</small></span>
-          <select aria-label="Search engine" value={browser?.engine ?? 'duckduckgo'} disabled={!browser || browser.clearing}
+          <select aria-label="Search engine" value={browser?.engine ?? 'duckduckgo'} disabled={!browser || browser.clearing || browser.agentLocked}
             onChange={(event) => void control({ action: 'engine', engine: event.target.value as SearchEngine })}>
             {Object.entries(engineLabels).map(([id, label]) => <option value={id} key={id}>{label}</option>)}
           </select>
         </label>
         <div className="setting-row">
           <span><strong>Website data</strong><small>Clear cookies, cache and storage for the integrated browser.</small></span>
-          <button className="secondary" disabled={!browser || browser.clearing} onClick={() => { setConfirm(true); setCleared(false) }}>Clear browser data</button>
+          <button className="secondary" disabled={!browser || browser.clearing || browser.agentLocked} onClick={() => { setConfirm(true); setCleared(false) }}>Clear browser data</button>
         </div>
         {confirm && <div className="clear-confirm" role="group" aria-label="Confirm clearing browser data">
           <p>All tabs will close and websites will sign out. Saved downloads and your ChatGPT connection are kept.</p>

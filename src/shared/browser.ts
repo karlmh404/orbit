@@ -16,11 +16,14 @@ export interface BrowserState {
   activeId: string | null
   engine: SearchEngine
   clearing: boolean
+  agentLocked?: boolean
   download?: { name: string; status: 'pending' | 'completed' | 'cancelled' | 'interrupted' }
   login?: { id: string; origin: string; realm: string }
 }
 
 export interface BrowserBounds { x: number; y: number; width: number; height: number }
+
+export type BrowserInteraction = 'link' | 'prepare' | 'toggle' | 'review' | 'restricted'
 
 export interface BrowserElement {
   ref: string
@@ -28,6 +31,8 @@ export interface BrowserElement {
   label: string
   disabled: boolean
   options?: string[]
+  interaction?: BrowserInteraction
+  preparationMatches?: boolean
 }
 
 export interface Observation {
@@ -36,6 +41,8 @@ export interface Observation {
   text: string
   elements: BrowserElement[]
   truncated: boolean
+  position?: { x: number; y: number }
+  intervention?: 'authentication' | 'captcha'
 }
 
 export type BrowserKey = 'Enter' | 'Tab' | 'Escape' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'Home' | 'End' | 'PageUp' | 'PageDown' | 'Backspace' | 'Delete'
@@ -65,8 +72,8 @@ export interface BrowserOutputs {
   'browser.search': BrowserTab
   'browser.observe': Observation
   'browser.click': { ref: string }
-  'browser.type': { ref: string }
-  'browser.select': { ref: string }
+  'browser.type': { ref: string; changed: boolean }
+  'browser.select': { ref: string; changed: boolean }
   'browser.scroll': { x: number; y: number }
   'browser.press_key': { key: BrowserKey }
   'browser.screenshot': { mimeType: 'image/jpeg'; base64: string; width: number; height: number }

@@ -10,7 +10,7 @@ export const keySchema = z.enum([
   'Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'Home', 'End', 'PageUp', 'PageDown', 'Backspace', 'Delete',
 ])
-const args = {
+export const browserArguments = {
   'browser.navigate': z.strictObject({ ...target, url }),
   'browser.search': z.strictObject({ ...target, query: z.string().trim().min(1).max(2048) }),
   'browser.observe': z.strictObject(target),
@@ -30,8 +30,8 @@ const args = {
   'browser.switch_tab': z.strictObject({ tabId }),
   'browser.close_tab': z.strictObject({ tabId }),
 }
-function command<Name extends keyof typeof args>(name: Name) {
-  return z.strictObject({ name: z.literal(name), args: args[name] })
+function command<Name extends keyof typeof browserArguments>(name: Name) {
+  return z.strictObject({ name: z.literal(name), args: browserArguments[name] })
 }
 export const toolSchema = z.discriminatedUnion('name', [
   command('browser.navigate'),

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
+import type { AgentRun } from '../shared/agent'
 import type { BrowserShortcut, BrowserState } from '../shared/browser'
 import type { AccountState, OrbitAPI } from '../shared/orbit'
 
@@ -10,6 +11,13 @@ function subscribe<T>(channel: string, listener: (value: T) => void) {
 }
 
 const api: OrbitAPI = {
+  agent: {
+    state: () => ipcRenderer.invoke('agent:state'),
+    history: () => ipcRenderer.invoke('agent:history'),
+    start: (input) => ipcRenderer.invoke('agent:start', input),
+    command: (input) => ipcRenderer.invoke('agent:command', input),
+    onState: (listener) => subscribe<AgentRun>('agent:update', listener),
+  },
   browser: {
     state: () => ipcRenderer.invoke('browser:state'),
     execute: (call) => ipcRenderer.invoke('browser:execute', call),

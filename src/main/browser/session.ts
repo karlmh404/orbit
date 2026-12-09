@@ -34,8 +34,14 @@ export async function browserPreferences(directory: string) {
   }
 }
 
-export function createBrowserSession(downloadDir: string, trustedURL: string, onDownload: (download: BrowserState['download']) => void) {
-  const partition: Session = session.fromPartition('persist:orbit-browser')
+export interface AutomationNetwork {
+  allowsNavigation(url: URL): boolean
+  allowsRequest(url: URL, method: string, navigation: boolean): boolean
+}
+export function createBrowserSession(downloadDir: string, trustedURL: string, onDownload: (download: BrowserState['download']) => void,
+  partitionName = 'persist:orbit-browser') {
+  const partition: Session = session.fromPartition(partitionName)
+  let automation: AutomationNetwork | undefined
   const trusted = new URL(trustedURL)
   const localGrants = new Map<number, string>()
   const downloads = new Set<DownloadItem>()
@@ -48,13 +54,14 @@ export function createBrowserSession(downloadDir: string, trustedURL: string, on
       const grant = details.webContentsId === undefined ? undefined : localGrants.get(details.webContentsId)
       const frame = details.frame && webURL(details.frame.url)
       const otherOrigin = details.resourceType !== 'mainFrame' && frame && frame.origin !== url.origin
-      callback({ cancel: reserved(url) || (isLoopback(url) && (url.origin !== grant || !!otherOrigin)) })
+      const navigating = details.resourceType === 'mainFrame'
+      callback({ cancel: (automation && !automation.allowsRequest(url, details.method, navigating)) || reserved(url) || (isLoopback(url) && (url.origin !== grant || !!otherOrigin)) })
       return
     }
     const protocol = details.url.split(':', 1)[0].toLowerCase()
     if (protocol === 'ws' || protocol === 'wss') {
       const socket = webURL(details.url.replace(/^ws/i, 'http'))
-      callback({ cancel: !socket || isLoopback(socket) })
+      callback({ cancel: !!automation || !socket || isLoopback(socket) })
       return
     }
     callback({ cancel: !['data', 'blob', 'about'].includes(protocol) })
@@ -63,7 +70,8 @@ export function createBrowserSession(downloadDir: string, trustedURL: string, on
   partition.setPermissionCheckHandler(() => false)
   partition.setDisplayMediaRequestHandler((_request, callback) => callback({}))
   partition.setDevicePermissionHandler(() => false)
-  partition.on('will-download', (_event, item) => {
+  partition.on('will-download', (event, item) => {
+    if (automation) { event.preventDefault(); return }
     const filename = basename(item.getFilename().replaceAll('\\', '/')).replace(/[\x00-\x1f\x7f]/g, '').slice(0, 180)
     const name = filename && filename !== '.' && filename !== '..' ? filename : 'download'
     item.setSaveDialogOptions({ title: 'Save website download', defaultPath: join(downloadDir, name),
@@ -78,11 +86,13 @@ export function createBrowserSession(downloadDir: string, trustedURL: string, on
 
   return {
     partition,
+    automated: () => !!automation,
+    setAutomation(policy?: AutomationNetwork) { automation = policy },
     allowed(url: URL, ownerId?: number) {
-      return !reserved(url) && (!isLoopback(url) || (ownerId !== undefined && localGrants.get(ownerId) === url.origin))
+      return (!automation || automation.allowsNavigation(url)) && !reserved(url) && (!isLoopback(url) || (ownerId !== undefined && localGrants.get(ownerId) === url.origin))
     },
     grant(contentsId: number, url: URL) {
-      if (reserved(url)) return false
+      if (reserved(url) || (automation && !automation.allowsNavigation(url))) return false
       if (isLoopback(url)) localGrants.set(contentsId, url.origin)
       else localGrants.delete(contentsId)
       return true
