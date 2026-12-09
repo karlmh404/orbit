@@ -627,6 +627,13 @@ export function createAgent(deps: Dependencies) {
             }
             break
           }
+          case 'application_draft':
+            await recover(
+              session, signal, 'invalid_model_response',
+              'Application drafting belongs in the Applications workspace.',
+              false,
+            )
+            break
           case 'action': await action(session, decision, signal); break
           case 'complete': await complete(session, decision, signal); break
           case 'pause': throw new PauseRun(pauseReasons[decision.reason])

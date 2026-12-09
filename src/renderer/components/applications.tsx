@@ -5,6 +5,7 @@ import {
 import { applicationStatuses } from '../../shared/applications'
 import type {
   ApplicationInput, JobApplication, ApplicationStatus,
+  ApplicationDraft,
 } from '../../shared/applications'
 import type { AccountState, OrbitAPI } from '../../shared/orbit'
 import type { MemoryDocument } from '../../shared/memory'
@@ -43,6 +44,51 @@ export function ApplicationsPanel({
   const [document, setDocument] = useState('')
   const [model, setModel] = useState('')
   const [latest, setLatest] = useState<AgentRun | null>(null)
+
+  const [draftJob, setDraftJob] = useState<JobApplication>()
+  const [draftLanguage, setDraftLanguage] =
+    useState<'fr' | 'en'>('fr')
+  const [draftDocument, setDraftDocument] = useState('')
+  const [draftConsent, setDraftConsent] = useState(false)
+  const [draft, setDraft] = useState<ApplicationDraft>()
+  const [copied, setCopied] = useState(false)
+
+  async function prepareApplication() {
+    if (!draftJob || !draftConsent || !selectedModel) return
+
+    setBusy(true)
+    setError('')
+    setDraft(undefined)
+    setCopied(false)
+
+    try {
+      const result = await api.applications.prepare({
+        id: draftJob.id,
+        model: selectedModel,
+        language: draftLanguage,
+        document: draftDocument,
+        consent: true,
+      })
+
+      if (result.ok) setDraft(result.value)
+      else setError(result.message)
+    } catch {
+      setError('Could not prepare the application.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copyDraft() {
+    if (!draft) return
+
+    try {
+      await navigator.clipboard.writeText(draft.letter)
+      setCopied(true)
+    } catch {
+      setError('Clipboard unavailable. Select and copy the letter manually.')
+    }
+  }
 
   async function refresh() {
     try {
@@ -343,6 +389,103 @@ export function ApplicationsPanel({
       </div>
     </form>}
 
+    {draftJob && <section className="memory-editor application-draft">
+      <h2>Prepare application</h2>
+
+      <p>{draftJob.title} · {draftJob.company}</p>
+
+      <div className="application-fields">
+        <label>Language
+          <select value={draftLanguage} disabled={busy}
+            onChange={e => setDraftLanguage(
+              e.target.value as 'fr' | 'en'
+            )}>
+            <option value="fr">French</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+
+        <label>CV or document
+          <select value={draftDocument} disabled={busy}
+            onChange={e => setDraftDocument(e.target.value)}>
+            <option value="">Saved profile only</option>
+            {documents.map(item =>
+              <option key={item.id} value={item.name}>
+                {item.name}
+              </option>
+            )}
+          </select>
+        </label>
+      </div>
+
+      <label className="application-checkbox">
+        <input type="checkbox"
+          checked={draftConsent}
+          disabled={busy}
+          onChange={e => setDraftConsent(e.target.checked)} />
+        Share relevant saved facts and selected document
+        excerpts with ChatGPT for this draft
+      </label>
+
+      <div className="memory-actions">
+        <button disabled={busy}
+          onClick={() => {
+            setDraftJob(undefined)
+            setDraft(undefined)
+            setDraftConsent(false)
+          }}>Close</button>
+
+        <button className="memory-primary"
+          disabled={busy || !draftConsent ||
+            !selectedModel || !account?.sharing}
+          onClick={() => void prepareApplication()}>
+          {busy ? 'Preparing…' : 'Generate application'}
+        </button>
+      </div>
+
+      {draft && <>
+        <label>Motivation letter
+          <textarea rows={16}
+            maxLength={4000}
+            value={draft.letter}
+            onChange={e => {
+              setDraft({
+                ...draft,
+                letter: e.target.value,
+              })
+              setCopied(false)
+            }} />
+        </label>
+
+        <h3>Relevant strengths</h3>
+
+        <ul>
+          {draft.strengths.map((item, index) =>
+            <li key={index}>{item}</li>
+          )}
+        </ul>
+
+        {!!draft.unknowns.length && <>
+          <h3>Information to verify</h3>
+          <ul>
+            {draft.unknowns.map((item, index) =>
+              <li key={index}>{item}</li>
+            )}
+          </ul>
+        </>}
+
+        <button className="memory-primary"
+          onClick={() => void copyDraft()}>
+          {copied ? 'Copied' : 'Copy motivation letter'}
+        </button>
+
+        <p className="memory-count">
+          Review the draft for accuracy before using it.
+          Nothing has been submitted.
+        </p>
+      </>}
+    </section>}
+
     <div className="application-filters">
       <div className="memory-search">
         <Search size={16} />
@@ -388,6 +531,15 @@ export function ApplicationsPanel({
           <p>{job.company} · {job.location}</p>
           <p>{job.url}</p>
           {job.notes && <p>{job.notes}</p>}
+          <button disabled={busy}
+            onClick={() => {
+              setDraftJob(job)
+              setDraft(undefined)
+              setDraftConsent(false)
+              setCopied(false)
+            }}>
+            Prepare application
+          </button>
         </article>
       )}
     </div>

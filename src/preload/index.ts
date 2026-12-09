@@ -12,6 +12,8 @@ function subscribe<T>(channel: string, listener: (value: T) => void) {
 
 const api: OrbitAPI = {
   applications: {
+    prepare: input =>
+      ipcRenderer.invoke('applications:prepare', input),
     list: () => ipcRenderer.invoke('applications:list'),
     save: input => ipcRenderer.invoke('applications:save', input),
     remove: id => ipcRenderer.invoke('applications:remove', id),

@@ -126,7 +126,8 @@ async function start() {
   const closeMemory = registerMemoryIpc(handle, app.getPath('userData'))
   app.on('before-quit', closeMemory)
   const closeApplications = registerApplicationsIpc(
-    handle, app.getPath('userData')
+    handle, app.getPath('userData'),
+    provider, () => agent.busy(),
   )
   app.on('before-quit', closeApplications)
   window.on('close', agent.dispose)

@@ -1,4 +1,9 @@
 import { z } from 'zod'
+import type { ModelProvider } from '../model-provider'
+import {
+  draftRequestSchema,
+  generateApplicationDraft,
+} from './draft'
 import {
   openApplications, applicationSchema,
   DuplicateApplication,
@@ -9,7 +14,9 @@ import type {
 
 export function registerApplicationsIpc(
   handle: (channel: string, run: (value: unknown) => unknown) => void,
-  root: string
+  root: string,
+  provider: Pick<ModelProvider, 'stream'>,
+  agentBusy: () => boolean,
 ) {
   let store: ReturnType<typeof openApplications> | undefined
 
@@ -28,6 +35,61 @@ export function registerApplicationsIpc(
       }
     }
   }
+
+  let preparing = false
+
+  handle('applications:prepare', async value => {
+    if (preparing || agentBusy()) {
+      return {
+        ok: false,
+        message: 'Finish the current task before preparing an application.',
+      }
+    }
+
+    const parsed = draftRequestSchema.safeParse(value)
+
+    if (!parsed.success) {
+      return {
+        ok: false,
+        message: 'Invalid application drafting request.',
+      }
+    }
+
+    preparing = true
+
+    try {
+      store ??= openApplications(root)
+
+      const job = store.list().find(
+        item => item.id === parsed.data.id
+      )
+
+      if (!job) {
+        return {
+          ok: false,
+          message: 'Application not found.',
+        }
+      }
+
+      const draft = await generateApplicationDraft(
+        provider, root, job, parsed.data,
+      )
+
+      return {
+        ok: true,
+        value: draft,
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        message: error instanceof Error
+          ? error.message.slice(0, 240)
+          : 'Application preparation failed.',
+      }
+    } finally {
+      preparing = false
+    }
+  })
 
   handle('applications:list', () =>
     execute(db => db.list()))

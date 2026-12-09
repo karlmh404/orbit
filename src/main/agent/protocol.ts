@@ -45,6 +45,16 @@ export const decisionSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('ranked_sources'),
   }),
+  z.strictObject({
+    kind: z.literal('application_draft'),
+    letter: z.string().trim().min(20).max(4000),
+    strengths: z.array(
+      z.string().trim().min(1).max(300)
+    ).max(6),
+    unknowns: z.array(
+      z.string().trim().min(1).max(300)
+    ).max(8),
+  }),
   z.strictObject({ kind: z.literal('review'), observation: z.number().int().min(1),
     relevance: z.enum(['relevant', 'irrelevant']), findings: z.array(z.strictObject({
       criterion: z.number().int().min(1).max(5), excerpt: text(440),
