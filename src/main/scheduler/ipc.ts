@@ -14,6 +14,10 @@ export function registerSchedulerIpc(
     run: (value: unknown) => unknown,
   ) => void,
   store: ReturnType<typeof openScheduler>,
+  controls?: {
+    runNow(id: string): boolean
+    stop(id: string): boolean
+  },
 ) {
   function execute<T>(
     action: () => T,
@@ -41,6 +45,36 @@ export function registerSchedulerIpc(
       )
     }
   }
+
+  handle('scheduler:run-now', value =>
+    execute(() => controls?.runNow(
+      z.string().uuid().parse(value)
+    ) ?? false)
+  )
+
+  handle('scheduler:stop', value =>
+    execute(() => controls?.stop(
+      z.string().uuid().parse(value)
+    ) ?? false)
+  )
+
+  handle('scheduler:leads', () =>
+    execute(() => store.leads())
+  )
+
+  handle('scheduler:review-lead', value =>
+    execute(() => {
+      const input = z.strictObject({
+        id: z.string().uuid(),
+        status: z.enum(['reviewed', 'dismissed']),
+      }).parse(value)
+
+      return store.reviewLead(
+        input.id,
+        input.status,
+      )
+    })
+  )
 
   handle('scheduler:state', () =>
     execute(() => ({

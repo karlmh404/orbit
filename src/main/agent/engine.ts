@@ -1010,7 +1010,11 @@ export function createAgent(deps: Dependencies) {
 
       if (!formTask && !deps.available(input.model)) return refuse('Connect ChatGPT and choose an available model before starting.')
 
-      if (options?.scheduledResearch && formTask) {
+      if (
+        options?.scheduledResearch &&
+        (formTask ||
+          /^\s*\[memory(?::|\])/i.test(input.objective))
+      ) {
         return refuse('Scheduled tasks cannot prepare application forms.')
       }
 

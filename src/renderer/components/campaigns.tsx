@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CampaignLeads } from './campaign-leads'
 
 import {
   CalendarClock,
@@ -187,6 +188,56 @@ export function CampaignsPanel({
       await refresh()
     } catch {
       setError('Could not save this campaign.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function runNow(campaign: Campaign) {
+    if (!window.confirm(
+      'Run this research campaign now using its configured ChatGPT model and budget?'
+    )) return
+
+    setBusy(true)
+    setError('')
+
+    try {
+      const result =
+        await api.scheduler.runNow(campaign.id)
+
+      if (!result.ok) {
+        setError(result.message)
+      } else if (!result.value) {
+        setError(
+          'Could not start. Enable the campaign, connect ChatGPT and finish any active task.'
+        )
+      }
+
+      await refresh()
+    } catch {
+      setError('Could not start the campaign.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function stopCampaign(campaign: Campaign) {
+    setBusy(true)
+    setError('')
+
+    try {
+      const result =
+        await api.scheduler.stop(campaign.id)
+
+      if (!result.ok) {
+        setError(result.message)
+      } else if (!result.value) {
+        setError('No matching active execution.')
+      }
+
+      await refresh()
+    } catch {
+      setError('Could not stop the campaign.')
     } finally {
       setBusy(false)
     }
@@ -592,6 +643,28 @@ export function CampaignsPanel({
 
           <div className="memory-actions">
 
+            {running
+              ? <button disabled={busy}
+                  onClick={() =>
+                    void stopCampaign(campaign)
+                  }>
+                  Stop
+                </button>
+              : <button
+                  className="memory-primary"
+                  disabled={
+                    busy ||
+                    !!state.active ||
+                    !campaign.enabled ||
+                    !account?.sharing ||
+                    !modelAvailable
+                  }
+                  onClick={() =>
+                    void runNow(campaign)
+                  }>
+                  Run now
+                </button>}
+
             <button
               disabled={busy || running}
               onClick={() => {
@@ -653,6 +726,8 @@ export function CampaignsPanel({
 
         </article>
       })}
+
+      <CampaignLeads api={api} />
 
       {!state.campaigns.length && !form &&
         <div className="memory-empty">

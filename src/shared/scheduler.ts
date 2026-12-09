@@ -67,12 +67,42 @@ export type SchedulerReply<T> =
   | { ok: true; value: T }
   | { ok: false; message: string }
 
+export interface CampaignLead {
+  id: string
+  campaignId: string
+  runId: string
+  url: string
+  evidence: string[]
+  discoveredAt: number
+  status: 'new' | 'reviewed' | 'dismissed'
+}
+
+export interface CampaignCollection {
+  discovered: number
+  duplicates: number
+  rejected: number
+}
+
 export interface SchedulerState {
   campaigns: Campaign[]
   active: CampaignRun | null
 }
 
 export interface SchedulerAPI {
+  runNow(id: string):
+    Promise<SchedulerReply<boolean>>
+
+  stop(id: string):
+    Promise<SchedulerReply<boolean>>
+
+  leads():
+    Promise<SchedulerReply<CampaignLead[]>>
+
+  reviewLead(input: {
+    id: string
+    status: 'reviewed' | 'dismissed'
+  }): Promise<SchedulerReply<boolean>>
+
   state(): Promise<SchedulerReply<SchedulerState>>
 
   save(input: CampaignInput):

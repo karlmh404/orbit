@@ -538,3 +538,34 @@ textarea { min-width: 0; flex: 1; min-height: 49px; max-height: 135px; padding: 
 .campaign-panel .memory-actions {
   flex-wrap: wrap;
 }
+
+
+/* M06.4 — collected campaign results */
+
+.campaign-leads {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 16px;
+  border-top: 1px solid rgba(128, 128, 128, .18);
+}
+
+.campaign-lead {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.campaign-lead-url {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  opacity: .7;
+}
+
+.campaign-lead p {
+  overflow-wrap: anywhere;
+}
+
+.campaign-lead .memory-actions {
+  flex-wrap: wrap;
+}

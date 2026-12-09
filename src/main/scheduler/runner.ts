@@ -32,6 +32,7 @@ export interface SchedulerDependencies {
   root: string
   agent: SchedulerAgent
   available(model: string): boolean
+  trackedURLs?(): string[]
   now?: () => number
   intervalMs?: number
 }
@@ -83,10 +84,33 @@ export function createScheduler(
         task.status === 'cancelled' ? 'cancelled' :
         'failed'
 
+      let result = task.result ?? ''
+
+      if (
+        ['completed', 'partial'].includes(status) &&
+        task.evidence.length
+      ) {
+        try {
+          const collection = db.collect(
+            active.campaignId,
+            active.id,
+            task.evidence,
+            dependencies.trackedURLs?.() ?? [],
+            now(),
+          )
+
+          result +=
+            ` New leads: ${collection.discovered}.` +
+            ` Duplicates: ${collection.duplicates}.`
+        } catch {
+          result += ' Lead collection failed.'
+        }
+      }
+
       db.finish(
         active.id,
         status,
-        task.result ?? '',
+        result,
         now(),
       )
 
@@ -103,7 +127,7 @@ export function createScheduler(
     }
   }
 
-  function tick() {
+  function tick(preferredId?: string) {
     if (disposed || ticking) return
 
     ticking = true
@@ -121,6 +145,7 @@ export function createScheduler(
       ) return
 
       const campaign = db.due(now()).find(item =>
+        (!preferredId || item.id === preferredId) &&
         dependencies.available(item.model)
       )
 
@@ -181,6 +206,61 @@ export function createScheduler(
     } finally {
       ticking = false
     }
+  }
+
+  function runNow(id: string): boolean {
+    if (disposed || ticking || db.active()) {
+      return false
+    }
+
+    const task = dependencies.agent.snapshot()
+
+    if (task && !terminalRun(task.status)) {
+      return false
+    }
+
+    const campaign = db.get(id)
+
+    if (
+      !campaign?.enabled ||
+      !dependencies.available(campaign.model)
+    ) return false
+
+    const previous = db.history(id, 1)[0]?.id
+
+    if (!db.runNow(id, now())) return false
+
+    tick(id)
+
+    const latest = db.history(id, 1)[0]
+
+    return !!latest &&
+      latest.id !== previous &&
+      latest.status !== 'failed'
+  }
+
+  function stop(id: string): boolean {
+    if (disposed) return false
+
+    const active = db.active()
+
+    if (
+      !active ||
+      active.campaignId !== id ||
+      !active.agentRunId
+    ) return false
+
+    const task = dependencies.agent.snapshot()
+
+    if (
+      !task ||
+      task.id !== active.agentRunId ||
+      terminalRun(task.status)
+    ) return false
+
+    return dependencies.agent.command(
+      task.id, 'stop',
+    ).ok
   }
 
   function safeTick() {
@@ -249,6 +329,8 @@ export function createScheduler(
     start,
     tick,
     reconcile,
+    runNow,
+    stop,
     dispose,
   }
 }

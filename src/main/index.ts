@@ -1,5 +1,6 @@
 import { registerApplicationsIpc } from './applications/ipc'
 import { createScheduler } from './scheduler/runner'
+import { openApplications } from './applications/store'
 import { registerSchedulerIpc } from './scheduler/ipc'
 import { retrieveTaskMemory } from './memory/retrieval'
 import { registerMemoryIpc } from './memory/ipc'
@@ -135,6 +136,19 @@ async function start() {
   const scheduler = createScheduler({
     root: app.getPath('userData'),
     agent,
+
+    trackedURLs() {
+      const applications =
+        openApplications(app.getPath('userData'))
+
+      try {
+        return applications.list().map(
+          application => application.url
+        )
+      } finally {
+        applications.close()
+      }
+    },
     available(model) {
       const session = account.snapshot()
 
@@ -145,7 +159,11 @@ async function start() {
     },
   })
 
-  registerSchedulerIpc(handle, scheduler.store)
+  registerSchedulerIpc(
+    handle,
+    scheduler.store,
+    scheduler,
+  )
 
   window.on('close', scheduler.dispose)
   window.on('close', agent.dispose)

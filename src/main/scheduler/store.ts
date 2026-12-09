@@ -1,4 +1,13 @@
 import { DatabaseSync } from 'node:sqlite'
+import {
+  canonicalLeadURL,
+  collectResearchLeads,
+  type ResearchEvidence,
+} from '../../shared/campaign-results'
+import type {
+  CampaignLead,
+  CampaignCollection,
+} from '../../shared/scheduler'
 import { mkdirSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -77,6 +86,21 @@ export function openScheduler(root: string) {
     CREATE UNIQUE INDEX IF NOT EXISTS scheduler_single_run
       ON campaign_runs(status)
       WHERE status = 'running';
+
+    CREATE TABLE IF NOT EXISTS campaign_leads (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL
+        REFERENCES campaigns(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL
+        REFERENCES campaign_runs(id) ON DELETE CASCADE,
+      url TEXT UNIQUE NOT NULL,
+      evidence TEXT NOT NULL,
+      discovered_at INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'new'
+    );
+
+    CREATE INDEX IF NOT EXISTS campaign_leads_status
+      ON campaign_leads(status, discovered_at);
   `)
 
   function project(
@@ -334,6 +358,152 @@ export function openScheduler(root: string) {
     ).map(projectRun)
   }
 
+  function runNow(
+    id: string,
+    now = Date.now(),
+  ): boolean {
+    idSchema.parse(id)
+    timestampSchema.parse(now)
+
+    return Number(db.prepare(`
+      UPDATE campaigns
+      SET next_run_at = ?
+      WHERE id = ?
+        AND enabled = 1
+        AND NOT EXISTS (
+          SELECT 1 FROM campaign_runs
+          WHERE status = 'running'
+        )
+    `).run(now, id).changes) === 1
+  }
+
+  function collect(
+    campaignId: string,
+    runId: string,
+    evidence: readonly ResearchEvidence[],
+    trackedURLs: readonly string[] = [],
+    now = Date.now(),
+  ): CampaignCollection {
+    idSchema.parse(campaignId)
+    idSchema.parse(runId)
+    timestampSchema.parse(now)
+
+    const result: CampaignCollection = {
+      discovered: 0,
+      duplicates: 0,
+      rejected: 0,
+    }
+
+    const validRun = db.prepare(`
+      SELECT id FROM campaign_runs
+      WHERE id = ? AND campaign_id = ?
+    `).get(runId, campaignId)
+
+    if (!validRun) {
+      throw new Error('Campaign execution not found.')
+    }
+
+    const existing = new Set(
+      trackedURLs
+        .map(canonicalLeadURL)
+        .filter((url): url is string => !!url)
+    )
+
+    const candidates =
+      collectResearchLeads(evidence)
+
+    result.rejected = evidence.filter(
+      item => !canonicalLeadURL(item.source)
+    ).length
+
+    db.exec('BEGIN IMMEDIATE')
+
+    try {
+      const insert = db.prepare(`
+        INSERT INTO campaign_leads (
+          id, campaign_id, run_id, url,
+          evidence, discovered_at, status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, 'new')
+        ON CONFLICT(url) DO NOTHING
+      `)
+
+      for (const lead of candidates) {
+        if (existing.has(lead.url)) {
+          result.duplicates++
+          continue
+        }
+
+        const saved = insert.run(
+          randomUUID(),
+          campaignId,
+          runId,
+          lead.url,
+          JSON.stringify(lead.evidence),
+          now,
+        )
+
+        if (Number(saved.changes) === 1) {
+          result.discovered++
+        } else {
+          result.duplicates++
+        }
+      }
+
+      db.exec('COMMIT')
+
+      return result
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  function leads(limit = 100): CampaignLead[] {
+    const bounded = z.number()
+      .int().min(1).max(500).parse(limit)
+
+    return db.prepare(`
+      SELECT * FROM campaign_leads
+      ORDER BY
+        CASE status
+          WHEN 'new' THEN 0
+          WHEN 'reviewed' THEN 1
+          ELSE 2
+        END,
+        discovered_at DESC
+      LIMIT ?
+    `).all(bounded).map(row => ({
+      id: String(row.id),
+      campaignId: String(row.campaign_id),
+      runId: String(row.run_id),
+      url: String(row.url),
+      evidence: z.array(
+        z.string().max(500)
+      ).max(8).parse(
+        JSON.parse(String(row.evidence))
+      ),
+      discoveredAt: Number(row.discovered_at),
+      status: z.enum([
+        'new', 'reviewed', 'dismissed',
+      ]).parse(row.status),
+    }))
+  }
+
+  function reviewLead(
+    id: string,
+    status: 'reviewed' | 'dismissed',
+  ): boolean {
+    return Number(db.prepare(`
+      UPDATE campaign_leads
+      SET status = ?
+      WHERE id = ? AND status = 'new'
+    `).run(
+      z.enum(['reviewed', 'dismissed']).parse(status),
+      idSchema.parse(id),
+    ).changes) === 1
+  }
+
   function remove(id: string): boolean {
     return Number(db.prepare(`
       DELETE FROM campaigns
@@ -357,6 +527,10 @@ export function openScheduler(root: string) {
     finish,
     recoverInterrupted,
     history,
+    runNow,
+    collect,
+    leads,
+    reviewLead,
     remove,
     close: () => db.close(),
   }
