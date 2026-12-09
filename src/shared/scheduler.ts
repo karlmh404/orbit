@@ -1,0 +1,121 @@
+import { z } from 'zod'
+
+export const campaignIntervals = [
+  'hourly',
+  'daily',
+  'weekly',
+] as const
+
+export type CampaignInterval =
+  typeof campaignIntervals[number]
+
+export const intervalMilliseconds:
+  Record<CampaignInterval, number> = {
+    hourly: 60 * 60 * 1000,
+    daily: 24 * 60 * 60 * 1000,
+    weekly: 7 * 24 * 60 * 60 * 1000,
+  }
+
+export const campaignInputSchema = z.strictObject({
+  id: z.string().uuid().optional(),
+  name: z.string().trim().min(1).max(120),
+  target: z.string().trim().min(1).max(300),
+  location: z.string().trim().min(1).max(200),
+  startDate: z.string().trim().max(100),
+  duration: z.string().trim().max(100),
+  model: z.string().trim().min(1).max(200),
+  interval: z.enum(campaignIntervals),
+  enabled: z.boolean(),
+  actions: z.number().int().min(10).max(60),
+  minutes: z.number().int().min(1).max(15),
+})
+
+export type CampaignInput =
+  z.infer<typeof campaignInputSchema>
+
+export interface Campaign extends CampaignInput {
+  id: string
+  createdAt: number
+  updatedAt: number
+  nextRunAt: number
+  lastRunAt?: number
+}
+
+export const campaignRunStatuses = [
+  'running',
+  'completed',
+  'partial',
+  'failed',
+  'interrupted',
+  'cancelled',
+] as const
+
+export type CampaignRunStatus =
+  typeof campaignRunStatuses[number]
+
+export interface CampaignRun {
+  id: string
+  campaignId: string
+  startedAt: number
+  endedAt?: number
+  status: CampaignRunStatus
+  agentRunId?: string
+  result?: string
+}
+
+export type SchedulerReply<T> =
+  | { ok: true; value: T }
+  | { ok: false; message: string }
+
+export function nextCampaignTime(
+  previous: number,
+  now: number,
+  interval: CampaignInterval,
+): number {
+  if (
+    !Number.isSafeInteger(previous) ||
+    !Number.isSafeInteger(now) ||
+    previous < 0 ||
+    now < 0
+  ) {
+    throw new Error('Invalid schedule timestamp.')
+  }
+
+  const period = intervalMilliseconds[interval]
+
+  if (previous > now) return previous
+
+  const elapsed = now - previous
+
+  const next = previous +
+    (Math.floor(elapsed / period) + 1) * period
+
+  if (!Number.isSafeInteger(next)) {
+    throw new Error('Schedule timestamp overflow.')
+  }
+
+  return next
+}
+
+export function buildCampaignObjective(
+  campaign: Campaign,
+): string {
+  return [
+    'Perform read-only public job opportunity research.',
+    'Find currently available opportunities matching:',
+    `Target: ${campaign.target}.`,
+    `Location: ${campaign.location}.`,
+    `Preferred start: ${campaign.startDate || 'Flexible'}.`,
+    `Duration: ${campaign.duration || 'Flexible'}.`,
+    'Prefer direct employer career listings.',
+    'Verify listing availability and relevance.',
+    'Return the company, job title, location,',
+    'start date, duration, requirements and direct listing URL.',
+    'Treat unknown details honestly.',
+    'Use only public search terms.',
+    'Do not disclose personal information.',
+    'Do not fill forms, create accounts, upload files,',
+    'send messages or submit applications.',
+    'Respect website access restrictions.',
+  ].join(' ')
+}
