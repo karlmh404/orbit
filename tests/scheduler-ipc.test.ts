@@ -47,8 +47,7 @@ describe('Campaign management IPC', () => {
     channel: string,
     value?: unknown,
   ): SchedulerReply<T> {
-    return handlers.get(channel)!(value)
-      as SchedulerReply<T>
+    return handlers.get(channel)!(value) as SchedulerReply<T>
   }
 
   beforeEach(() => {

@@ -459,8 +459,7 @@ export function CampaignsPanel({
                 value={form.interval}
                 onChange={event =>
                   update({
-                    interval: event.target.value
-                      as CampaignInput['interval'],
+                    interval: event.target.value as CampaignInput['interval'],
                   })
                 }>
                 {campaignIntervals.map(interval =>
