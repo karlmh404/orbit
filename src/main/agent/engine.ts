@@ -475,30 +475,41 @@ export function createAgent(deps: Dependencies) {
             if (session.run.actions + 2 > session.run.budgets.actions) session.last = 'Review the collected observations now; the budget cannot load another source.'
             break
           }
-          case 'review': {
-            const research = session.research
-            const record = session.records.find(({ id }) => id === decision.observation)
-            if (!research || !record || research.searchResults.has(record.id) ||
-                ((record.page.obstacle || record.page.intervention) && decision.findings.length > 0)) {
-              await recover(session, signal, 'invalid_source', 'Use an available, unobstructed direct source for findings.', false)
-              break
-            }
-            if (decision.relevance === 'irrelevant') {
-              if (record.pageKey) research.visits.set(record.pageKey, 'irrelevant')
-              session.last = 'Source marked irrelevant. Try another site or a different query.'
-              break
-            }
-            if (record.pageKey) research.reviewed.add(record.pageKey)
-            if (record === session.sourcePage && record.page.obstacle?.kind === 'cookie') {
-              await acceptObservation(session, record, signal)
-              break
-            }
-            const added = recordFindings(session.run, record, decision.findings)
-            if (added) {
-              session.failures = 0
-              log(session, 'verification', `Saved ${added} finding(s) with exact source evidence.`)
-            } else if (decision.findings.length) {
-              await recover(session, signal, 'unverified_excerpt', 'No new finding matched the observed source text.', false)
+          case 'review':
+          case 'reviews': {
+            const reviews = decision.kind === 'review'
+              ? [decision]
+              : decision.reviews
+            const seen = new Set<number>()
+
+            for (const review of reviews) {
+              signal.throwIfAborted()
+              if (seen.has(review.observation)) continue
+              seen.add(review.observation)
+              const research = session.research
+              const record = session.records.find(({ id }) => id === review.observation)
+              if (!research || !record || research.searchResults.has(record.id) ||
+                  ((record.page.obstacle || record.page.intervention) && review.findings.length > 0)) {
+                await recover(session, signal, 'invalid_source', 'Use an available, unobstructed direct source for findings.', false)
+                continue
+              }
+              if (review.relevance === 'irrelevant') {
+                if (record.pageKey) research.visits.set(record.pageKey, 'irrelevant')
+                session.last = 'Source marked irrelevant. Try another site or a different query.'
+                continue
+              }
+              if (record.pageKey) research.reviewed.add(record.pageKey)
+              if (record === session.sourcePage && record.page.obstacle?.kind === 'cookie') {
+                await acceptObservation(session, record, signal)
+                continue
+              }
+              const added = recordFindings(session.run, record, review.findings)
+              if (added) {
+                session.failures = 0
+                log(session, 'verification', `Saved ${added} finding(s) with exact source evidence.`)
+              } else if (review.findings.length) {
+                await recover(session, signal, 'unverified_excerpt', 'No new finding matched the observed source text.', false)
+              }
             }
             break
           }

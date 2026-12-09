@@ -55,7 +55,7 @@ export function modelContext(run: AgentRun, registry: ToolRegistry, records: Obs
   const recent = records.slice(-4)
   const observations = recent.map(({ id, page }, index) => {
     const latest = index === recent.length - 1
-    return { id, url: page.url, title: page.title, text: page.text.slice(0, latest ? 3200 : research ? 500 : 650),
+    return { id, url: page.url, title: page.title, text: page.text.slice(0, latest || research ? 3200 : 650),
       elements: latest ? page.elements.map(({ destination: _destination, ...element }) => element) : undefined,
       candidates: latest && research ? sources(page.elements) : undefined,
       obstacle: page.obstacle?.kind ?? page.intervention, position: page.position, truncated: page.truncated }
@@ -66,6 +66,9 @@ export function modelContext(run: AgentRun, registry: ToolRegistry, records: Obs
     'Research: Prefer direct sources matching the criterion, using candidates as leads. For a search candidate with hasQuery:true, click its ref so Orbit preserves the actual destination. Review a source before interacting; use direct source URLs rather than consent buttons or search navigation controls.',
     'Use {"kind":"sources","urls":["https://..."]} to read up to three independent direct sources in one decision; use normal search for a different query when needed.',
     'Use {"kind":"review","observation":1,"relevance":"relevant","findings":[{"criterion":1,"excerpt":"exact source text"}]} to save findings as you go.',
+    'When multiple direct source observations are available, prefer one combined review decision instead of reviewing each separately.',
+    'Use {"kind":"reviews","reviews":[{"observation":1,"relevance":"relevant","findings":[{"criterion":1,"excerpt":"exact source text"}]}]} to review up to three observations at once.',
+    'Each finding must quote the corresponding observation exactly. Never cite search results as evidence. Do not review the same observation twice in a batch.',
     'Mark irrelevant pages with relevance:"irrelevant" and empty findings. Review a cookie-blocked source as relevant without findings only if it looks useful; the browser can then reject optional cookies. Otherwise skip blocked sources.',
     'Allocate actions across remaining criteria. Search pages are leads, not evidence. Complete only with a saved exact finding for every criterion.',
   ].join('\n') : ''
