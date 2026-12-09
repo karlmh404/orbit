@@ -99,6 +99,9 @@ export function registerApplicationsIpc(
   handle('applications:draft:save', value =>
     execute(db => db.saveDraft(value)))
 
+  handle('applications:confirm-submission', value =>
+    execute(db => db.confirmSubmission(value)))
+
   handle('applications:list', () =>
     execute(db => db.list()))
 

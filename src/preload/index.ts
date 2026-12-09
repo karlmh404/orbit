@@ -12,6 +12,10 @@ function subscribe<T>(channel: string, listener: (value: T) => void) {
 
 const api: OrbitAPI = {
   applications: {
+    confirmSubmission: input =>
+      ipcRenderer.invoke(
+        'applications:confirm-submission', input
+      ),
     getDraft: id =>
       ipcRenderer.invoke('applications:draft:get', id),
     saveDraft: input =>

@@ -1,4 +1,8 @@
 import { useEffect, useState } from 'react'
+import { SubmissionPanel } from './application-submission'
+import {
+  canRecordSubmission,
+} from '../../shared/application-submission'
 import { ApplicationFormPanel } from './application-form'
 import { applicationPackage } from '../../shared/application-package'
 import {
@@ -30,6 +34,8 @@ export function ApplicationsPanel({
   openAgent(): void
 }) {
   const [jobs, setJobs] = useState<JobApplication[]>([])
+  const [submissionJob, setSubmissionJob] =
+    useState<JobApplication>()
   const [formJob, setFormJob] = useState<JobApplication>()
   const [documents, setDocuments] = useState<MemoryDocument[]>([])
   const [form, setForm] = useState<ApplicationInput>()
@@ -639,6 +645,17 @@ export function ApplicationsPanel({
       }}
     />}
 
+    {submissionJob && <SubmissionPanel
+      key={submissionJob.id}
+      api={api}
+      job={submissionJob}
+      onClose={() => setSubmissionJob(undefined)}
+      onSaved={() => {
+        setSubmissionJob(undefined)
+        void refresh()
+      }}
+    />}
+
     <div className="application-filters">
       <div className="memory-search">
         <Search size={16} />
@@ -684,6 +701,12 @@ export function ApplicationsPanel({
           <p>{job.company} · {job.location}</p>
           <p>{job.url}</p>
           {job.notes && <p>{job.notes}</p>}
+
+          {canRecordSubmission(job) &&
+            <button disabled={busy}
+              onClick={() => setSubmissionJob(job)}>
+              Record submission
+            </button>}
 
           <button disabled={busy}
             onClick={() => setFormJob(job)}>

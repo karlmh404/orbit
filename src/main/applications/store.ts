@@ -1,4 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
+import {
+  recordConfirmedSubmission,
+} from '../../shared/application-submission'
 import { mkdirSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -233,6 +236,43 @@ export function openApplications(root: string) {
     return getDraft(input.id)!
   }
 
+  function confirmSubmission(raw: unknown): JobApplication {
+    const input = z.strictObject({
+      id: z.string().uuid(),
+      expectedJobUpdatedAt: z.number().int().nonnegative(),
+      confirmation: z.string().trim().min(8).max(1000),
+      consent: z.literal(true),
+    }).parse(raw)
+
+    db.exec('BEGIN IMMEDIATE')
+
+    try {
+      const row = db.prepare(`
+        SELECT * FROM applications WHERE id = ?
+      `).get(input.id)
+
+      if (!row) {
+        throw new Error('Application not found.')
+      }
+
+      const job = project(row)
+
+      if (job.updatedAt !== input.expectedJobUpdatedAt) {
+        throw new Error('The application record changed.')
+      }
+
+      const updated = save(recordConfirmedSubmission(
+        job, input.confirmation,
+      ))
+
+      db.exec('COMMIT')
+      return updated
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
   function remove(id: string): boolean {
     return Number(db.prepare(
       'DELETE FROM applications WHERE id = ?'
@@ -240,7 +280,7 @@ export function openApplications(root: string) {
   }
 
   return {
-    list, save, remove, getDraft, saveDraft,
+    list, save, remove, getDraft, saveDraft, confirmSubmission,
     close: () => db.close(),
   }
 }

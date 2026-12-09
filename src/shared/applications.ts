@@ -58,6 +58,12 @@ export interface SavedApplicationDraft {
 }
 
 export interface ApplicationsAPI {
+  confirmSubmission(input: {
+    id: string
+    expectedJobUpdatedAt: number
+    confirmation: string
+    consent: true
+  }): Promise<ApplicationReply<JobApplication>>
   getDraft(id: string):
     Promise<ApplicationReply<SavedApplicationDraft | null>>
   saveDraft(input: SaveApplicationDraftInput):
