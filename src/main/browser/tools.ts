@@ -83,7 +83,28 @@ export function createBrowserTools(tabs: Tabs, engine: () => SearchEngine) {
         return bounded(tab, 5_000, caller, true, async (signal, deadline) => {
           if (call.name === 'browser.press_key') return pressKey(tab, call.args.key, signal)
           if (call.name === 'browser.screenshot') return screenshot(tab, signal)
-          return pageAction<Output>(tab, call.name.slice('browser.'.length), { ...call.args, agent: pagePolicy }, signal, deadline)
+          const revision = tab.revision
+
+          const result = await pageAction<Output>(
+            tab,
+            call.name.slice('browser.'.length),
+            { ...call.args, agent: pagePolicy },
+            signal,
+            deadline,
+          )
+
+          if (
+            call.name === 'browser.click' &&
+            pagePolicy === 'link'
+          ) {
+            // A link click must not release the tab's
+            // operation lock before navigation settles.
+            await waitForPage(
+              tab, signal, undefined, revision,
+            )
+          }
+
+          return result
         })
       }
     }

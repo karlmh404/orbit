@@ -20,6 +20,32 @@ const landing = `<!doctype html>
     const byId = (id) => document.getElementById(id);
     byId('environment').textContent = 'Remote bridge: ' + typeof window.orbit + ' · Node: ' + typeof window.require;
     byId('session').textContent = document.cookie.includes('fixture-session=active') ? 'Website session active' : 'No website session';
+    const pointerEvents = [];
+    const pointerDiagnostic = document.createElement('p');
+    pointerDiagnostic.id = 'pointer-diagnostic';
+    document.body.appendChild(pointerDiagnostic);
+
+    for (const type of [
+      'mousemove', 'mousedown', 'mouseup', 'click'
+    ]) {
+      window.addEventListener(type, event => {
+        pointerEvents.push(
+          type + ':' +
+          (event.target.id || event.target.tagName) +
+          ':' + Math.round(event.clientX) +
+          ',' + Math.round(event.clientY) +
+          ':trusted=' + event.isTrusted
+        );
+
+        if (pointerEvents.length > 8) {
+          pointerEvents.shift();
+        }
+
+        pointerDiagnostic.textContent =
+          'Pointer trace: ' + pointerEvents.join(' | ');
+      }, true);
+    }
+
     let keyStatus = 'no key event';
     document.addEventListener('keydown', (event) => {
       keyStatus = 'Key ' + event.key + ' on ' + (event.target.id || event.target.tagName) +

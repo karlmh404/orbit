@@ -24,6 +24,7 @@
     "@siwc/local": "file:vendor/siwc/packages/local",
     "@siwc/react": "file:vendor/siwc/packages/react",
     "lucide-react": "^1.89.0",
+    "parse5": "8.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

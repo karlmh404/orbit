@@ -568,6 +568,79 @@ export function createPageWorld(prefix: string) {
   const fail = (code: string, message: string) => ({ ok: false, error: { code, message } })
   const ok = (value: unknown) => ({ ok: true, value })
 
+  let nativeReceipt = {
+    pressed: false,
+    released: false,
+    clicked: false,
+  }
+
+  let nativeReceiptCleanup: (() => void) | undefined
+
+  function armNativeClickReceipt(target: Element) {
+    nativeReceiptCleanup?.()
+
+    nativeReceipt = {
+      pressed: false,
+      released: false,
+      clicked: false,
+    }
+
+    const controller = new AbortController()
+
+    const listener = (event: Event) => {
+      if (
+        !event.isTrusted ||
+        !event.composedPath().includes(target)
+      ) return
+
+      if (event.type === 'mousedown') {
+        nativeReceipt.pressed = true
+      }
+
+      if (event.type === 'mouseup') {
+        nativeReceipt.released = true
+      }
+
+      if (event.type === 'click') {
+        nativeReceipt.clicked = true
+      }
+    }
+
+    for (const type of [
+      'mousedown', 'mouseup', 'click',
+    ]) {
+      window.addEventListener(type, listener, {
+        capture: true,
+        signal: controller.signal,
+      })
+    }
+
+    const timer = window.setTimeout(
+      () => controller.abort(),
+      3000,
+    )
+
+    nativeReceiptCleanup = () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }
+
+  function takeNativeClickReceipt() {
+    nativeReceiptCleanup?.()
+    nativeReceiptCleanup = undefined
+
+    const receipt = { ...nativeReceipt }
+
+    nativeReceipt = {
+      pressed: false,
+      released: false,
+      clicked: false,
+    }
+
+    return receipt
+  }
+
   function run(action: string, payload: {
     nativeClick?: 'prepare' | 'verify';
     nativeType?: 'prepare' | 'verify' | 'finish'; focus?: string; ref?: string; text?: string; label?: string; x?: number; y?: number; attachment?: {
@@ -923,6 +996,10 @@ export function createPageWorld(prefix: string) {
             )
           }
 
+          if (payload.nativeClick === 'verify') {
+            armNativeClickReceipt(element)
+          }
+
           return ok({ ref, x, y })
         }
 
@@ -1112,5 +1189,5 @@ export function createPageWorld(prefix: string) {
     return fail('unsupported_element', 'This browser operation does not support the referenced element.')
   }
 
-  return { run }
+  return { run, takeNativeClickReceipt }
 }

@@ -66,6 +66,13 @@ async function run(profile: string) {
             assert.equal(page?.elements?.find(({ label }) => label === 'Display name')?.preparationMatches, true)
             return decision('action', { tool: 'browser.click', args: { ref: ref('Apply locally') } })
           case 8:
+            if (!page?.text.includes(phrase)) {
+              console.error(
+                '=== ACTUAL FIXTURE OBSERVATION ===',
+                JSON.stringify(page, null, 2),
+              )
+            }
+
             assert.ok(page && page.text.includes(phrase), 'Actual Chromium observation must contain the success message.')
             return decision('complete', { evidence: [{ observation: page.id, criterion: 1, excerpt: phrase }] })
           default: return decision('fail', { reason: 'insufficient_evidence' })
@@ -118,9 +125,75 @@ async function run(profile: string) {
     const researchSignal = AbortSignal.timeout(10_000)
     research.lock(true)
     await research.initialize(researchSignal)
-    const navigate = research.registry.get('browser.navigate')!
-    const observe = research.registry.get('browser.observe')!
-    const click = research.registry.get('browser.click')!
+    const raw_navigate = research.registry.get('browser.navigate')!
+
+    const navigate = {
+      ...raw_navigate,
+
+      async execute(
+        ...args: Parameters<typeof raw_navigate.execute>
+      ) {
+        const result = await raw_navigate.execute(...args)
+
+        if (!result.ok) {
+          console.error(
+            '[FIXTURE TOOL FAILURE: browser.navigate]',
+            JSON.stringify({
+              args: args[0],
+              result,
+            }, null, 2),
+          )
+        }
+
+        return result
+      },
+    }
+    const raw_observe = research.registry.get('browser.observe')!
+
+    const observe = {
+      ...raw_observe,
+
+      async execute(
+        ...args: Parameters<typeof raw_observe.execute>
+      ) {
+        const result = await raw_observe.execute(...args)
+
+        if (!result.ok) {
+          console.error(
+            '[FIXTURE TOOL FAILURE: browser.observe]',
+            JSON.stringify({
+              args: args[0],
+              result,
+            }, null, 2),
+          )
+        }
+
+        return result
+      },
+    }
+    const raw_click = research.registry.get('browser.click')!
+
+    const click = {
+      ...raw_click,
+
+      async execute(
+        ...args: Parameters<typeof raw_click.execute>
+      ) {
+        const result = await raw_click.execute(...args)
+
+        if (!result.ok) {
+          console.error(
+            '[FIXTURE TOOL FAILURE: browser.click]',
+            JSON.stringify({
+              args: args[0],
+              result,
+            }, null, 2),
+          )
+        }
+
+        return result
+      },
+    }
     assert.equal((await navigate.execute({ url: researchURL }, researchSignal)).ok, true)
     const obstructed = await observe.execute({}, researchSignal, 'observe')
     assert.ok(obstructed.ok && obstructed.observation?.obstacle?.rejectRef)
@@ -218,15 +291,27 @@ async function run(profile: string) {
       true
     )
 
+    assert.equal(
+      research.url(),
+      new URL('next', researchURL).href,
+      'Link navigation must finish before the next browser operation.'
+    )
+
+    console.log('PASS synchronized link navigation')
     console.log('PASS adaptive perception, focused discovery, private field omission and French cookie rejection')
 
     const semanticSignal = AbortSignal.timeout(10_000)
 
+    console.log('=== SEMANTIC NAVIGATION ===')
+
+    const semanticNavigation = await navigate.execute({
+      url: new URL('semantic', researchURL).href
+    }, semanticSignal)
+
     assert.equal(
-      (await navigate.execute({
-        url: new URL('semantic', researchURL).href
-      }, semanticSignal)).ok,
-      true
+      semanticNavigation.ok,
+      true,
+      JSON.stringify(semanticNavigation)
     )
 
     const semantic = await observe.execute(

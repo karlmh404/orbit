@@ -70,6 +70,12 @@ export function recordFindings(run: AgentRun, record: ObservationRecord, claims:
     const criterion = run.criteria[claim.criterion - 1]
     const excerpt = clean(claim.excerpt, 440)
     if (!criterion || excerpt.length < 8 || excerpt.includes('[redacted]') || !record.page.text.includes(excerpt)) continue
+    if (
+      record.readerPassages &&
+      !record.readerPassages.some(
+        passage => passage.includes(excerpt)
+      )
+    ) continue
     if (run.evidence.some((item) => item.criterion === criterion && item.source === record.page.url)) continue
     if (run.evidence.length >= 12) break
     run.evidence.push({ criterion, excerpt, source: record.page.url })

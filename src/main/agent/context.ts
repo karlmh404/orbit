@@ -21,6 +21,7 @@ export interface ObservationRecord {
   pageKey?: string
   readAt?: number
   focus?: string
+  readerPassages?: string[]
 }
 
 export function sanitizeObservation(page: Observation): Observation {
@@ -78,9 +79,16 @@ const policy = [
 export function modelContext(run: AgentRun, registry: ToolRegistry, records: ObservationRecord[], last: string, first: boolean, receipts: FormReceipt[], research?: object,
   memory?: import('../memory/retrieval').TaskMemoryContext): ModelMessage[] {
   const recent = records.slice(-4)
-  const observations = recent.map(({ id, page }, index) => {
-    const latest = index === recent.length - 1
-    return { id, url: page.url, title: page.title, text: page.text.slice(0, latest || research ? 3200 : 650),
+
+  const currentBrowser = records
+    .slice()
+    .reverse()
+    .find(record => !record.readerPassages)
+  const observations = recent.map(({ id, page, readerPassages }) => {
+    const latest = id === currentBrowser?.id
+    return { id, url: page.url, title: page.title,
+      sourceKind: readerPassages ? 'public_reader' : 'browser',
+      text: page.text.slice(0, latest || research ? 3200 : 650),
       elements: latest ? page.elements.map(({ destination: _destination, ...element }) => element) : undefined,
       candidates: latest && research ? sources(page.elements) : undefined,
       accessibility: latest ? page.accessibility : undefined,
@@ -91,6 +99,13 @@ export function modelContext(run: AgentRun, registry: ToolRegistry, records: Obs
   const discoveries = [...new Map(records.slice(0, -4).map(({ id, page }) =>
     [page.url, { id, url: page.url, title: page.title, excerpt: page.text.slice(0, 260) }])).values()].slice(-4)
   const researchPolicy = research ? [
+    ...(run.objective.startsWith('[deep-research]') ? [
+      'Deep Research is enabled. Prefer search_ranked and sources for public-source collection.',
+      'Observations marked public_reader contain selected passages from anonymously retrieved HTML, not a live browser page.',
+      'Reader observations have no actionable controls. Never use them as the current browser document.',
+      'Cite exact text from one passage. Do not combine disconnected passages into one quotation.',
+      'A reader document may be incomplete. Use direct browser evidence when verification requires dynamic content.',
+    ] : []),
     'Research: Prefer direct sources matching the criterion, using candidates as leads. For a search candidate with hasQuery:true, click its ref so Orbit preserves the actual destination. Review a source before interacting; use direct source URLs rather than consent buttons or search navigation controls.',
     'For a new public search query, prefer {"kind":"search_ranked","query":"short public query"}. Orbit automatically searches and visits a bounded selection of relevant direct results.',
     'Use normal browser.search when precise manual source selection is required or automatic ranking was insufficient.',

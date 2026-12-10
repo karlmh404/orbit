@@ -4,6 +4,7 @@ interface RankedSearchOptions {
   candidates(): string[]
   canVisit(): boolean
   visit(url: string): Promise<unknown>
+  visitBatch?(urls: string[]): Promise<number>
 }
 
 export interface RankedSearchResult {
@@ -31,6 +32,20 @@ export async function searchThenVisitRanked(
     .slice(0, 3)
 
   let attempted = 0
+
+  if (options.visitBatch) {
+    const count = await options.visitBatch(urls)
+
+    options.signal.throwIfAborted()
+
+    return {
+      searchSucceeded: true,
+      attempted: Math.max(
+        0,
+        Math.min(urls.length, count),
+      ),
+    }
+  }
 
   for (const url of urls) {
     options.signal.throwIfAborted()

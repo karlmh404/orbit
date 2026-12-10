@@ -29,7 +29,9 @@ const click = action('browser.click', { ref: makeRef(3) })
 const verify = (observation = 4, excerpt = success) => ({ kind: 'complete', evidence: [{ criterion: 1, observation, excerpt }] })
 type Turn = object | string | ((signal: AbortSignal, messages: ModelMessage[]) => Promise<object>)
 
-function setup(turns: Turn[], execute?: (name: BrowserCommand, count: number, args: unknown, web: { url: string; set(url: string): void }) => ToolResult | undefined) {
+function setup(turns: Turn[], execute?: (name: BrowserCommand, count: number, args: unknown, web: { url: string; set(url: string): void }) => ToolResult | undefined,
+  reader?: typeof import('../src/main/agent/deep-research').readPublicSources,
+) {
   let url = ''
   let text = 'Orbit local fixture'
   let entries = fields
@@ -55,6 +57,7 @@ function setup(turns: Turn[], execute?: (name: BrowserCommand, count: number, ar
     return { text: typeof value === 'string' ? value : JSON.stringify(value) }
   })
   const agent = createAgent({
+    readPublicSources: reader,
     provider: { stream },
     environment: () => ({
       registry: new ToolRegistry(tools.map((name): AgentTool => ({
@@ -535,5 +538,148 @@ describe('compiled form workflows', () => {
     await test.finished()
 
     expect(test.trail).not.toContain('browser.type')
+  })
+})
+
+
+describe('live hybrid research integration', () => {
+  const address = 'https://example.com/internships'
+
+  const excerpt =
+    'The internship requires experience with Python programming.'
+
+  const document = {
+    url: address,
+    title: 'Internship requirements',
+    contentHash: 'test-hash',
+    passages: [
+      { text: excerpt, score: 3 },
+      {
+        text: 'The position is based in Paris and lasts six months.',
+        score: 2,
+      },
+    ],
+    extractedCharacters: 120,
+    truncated: false,
+  }
+
+  const researchPlan = {
+    ...plan,
+    research: true,
+    criteria: ['Internship requirements'],
+  }
+
+  it('verifies a public source without navigating Chromium', async () => {
+    const reader = vi.fn(async () => [{
+      url: address,
+      status: 'read' as const,
+      document,
+    }])
+
+    const test = setup([
+      researchPlan,
+      { kind: 'sources', urls: [address] },
+      {
+        kind: 'review',
+        observation: 1,
+        relevance: 'relevant',
+        findings: [{ criterion: 1, excerpt }],
+      },
+      verify(1, excerpt),
+    ], undefined, reader)
+
+    test.start({
+      task: '[deep-research] Find internship requirements.',
+    })
+
+    const result = await test.finished()
+
+    expect(result.status).toBe('completed')
+    expect(result.evidence[0]?.excerpt).toBe(excerpt)
+    expect(result.evidence[0]?.source).toBe(address)
+
+    expect(reader).toHaveBeenCalledTimes(1)
+    expect(result.actions).toBe(1)
+    expect(test.trail).not.toContain('browser.navigate')
+  })
+
+  it('falls back to the existing browser path', async () => {
+    const reader = vi.fn(async () => [{
+      url: address,
+      status: 'fallback' as const,
+    }])
+
+    const test = setup([
+      researchPlan,
+      { kind: 'sources', urls: [address] },
+      {
+        kind: 'review',
+        observation: 1,
+        relevance: 'relevant',
+        findings: [{ criterion: 1, excerpt }],
+      },
+      verify(1, excerpt),
+    ], (name, _count, args, web) => {
+      if (name === 'browser.navigate') {
+        web.set((args as { url: string }).url)
+      }
+
+      if (name === 'browser.observe') {
+        return {
+          ok: true,
+          summary: 'Observed source.',
+          observation: {
+            url: web.url,
+            title: 'Internship requirements',
+            text: excerpt,
+            elements: [],
+            truncated: false,
+          },
+        }
+      }
+
+      return {
+        ok: true,
+        summary: 'Browser action finished.',
+      }
+    }, reader)
+
+    test.start({
+      task: '[deep-research] Find internship requirements.',
+    })
+
+    const result = await test.finished()
+
+    expect(result.status).toBe('completed')
+    expect(result.actions).toBe(3)
+    expect(reader).toHaveBeenCalledTimes(1)
+
+    expect(test.trail).toEqual([
+      'browser.navigate',
+      'browser.observe',
+    ])
+  })
+
+  it('does not enable the reader for ordinary research', async () => {
+    const reader = vi.fn(async () => [{
+      url: address,
+      status: 'read' as const,
+      document,
+    }])
+
+    const test = setup([
+      researchPlan,
+      { kind: 'sources', urls: [address] },
+      { kind: 'fail', reason: 'insufficient_evidence' },
+    ], undefined, reader)
+
+    test.start({
+      task: 'Find internship requirements.',
+    })
+
+    await test.finished()
+
+    expect(reader).not.toHaveBeenCalled()
+    expect(test.trail).toContain('browser.navigate')
   })
 })

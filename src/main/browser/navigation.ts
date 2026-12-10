@@ -35,7 +35,12 @@ export function browserNavigation(tab: Tab, action: 'back' | 'forward' | 'reload
   if (action === 'stop') contents.stop()
 }
 
-export function waitForPage(tab: Tab, signal: AbortSignal, sinceUrl?: string): Promise<void> {
+export function waitForPage(
+  tab: Tab,
+  signal: AbortSignal,
+  sinceUrl?: string,
+  sinceRevision?: number,
+): Promise<void> {
   const { contents } = tab
   return new Promise((resolve, reject) => {
     function finish(error?: unknown) {
@@ -51,6 +56,14 @@ export function waitForPage(tab: Tab, signal: AbortSignal, sinceUrl?: string): P
       if (contents.isLoadingMainFrame()) return
       if (tab.error) { finish(new BrowserFault('navigation_failed', tab.error)); return }
       if (sinceUrl !== undefined && contents.getURL() === sinceUrl) return
+
+      if (sinceRevision !== undefined) {
+        // Do not mistake the old, fully loaded document
+        // for the destination of a just-dispatched link.
+        if (tab.revision === sinceRevision) return
+        if (tab.pendingAddress) return
+      }
+
       finish()
     }
     function abort() { finish(signal.reason) }

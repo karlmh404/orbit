@@ -1,3 +1,4 @@
+import { consumeAgentMouseEvent } from './input-gate'
 import { WebContentsView } from 'electron'
 import type { BrowserWindow, WebContents, WebPreferences } from 'electron'
 import { randomUUID } from 'node:crypto'
@@ -209,8 +210,26 @@ export function createTabs(window: BrowserWindow, defaultSecurity: BrowserSessio
       changed()
     })
     contents.on('destroyed', () => remove(tab, false))
-    contents.on('before-mouse-event', (event) => {
-      if (security.automated()) event.preventDefault()
+    contents.on('before-mouse-event', (event, mouse) => {
+      if (!security.automated()) return
+
+      const permitted = consumeAgentMouseEvent(
+        contents,
+        mouse,
+      )
+
+      if (process.env.ORBIT_POINTER_DIAGNOSTICS === '1') {
+        console.log(
+          '[Orbit mouse gate]',
+          permitted ? 'allowed' : 'blocked',
+          mouse.type,
+          mouse.x,
+          mouse.y,
+          mouse.button,
+        )
+      }
+
+      if (!permitted) event.preventDefault()
     })
     contents.on('before-input-event', (event) => {
       if (security.automated()) event.preventDefault()

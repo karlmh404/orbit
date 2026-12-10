@@ -1,3 +1,4 @@
+import { withAgentMouseEvent } from './input-gate'
 import { randomUUID } from 'node:crypto'
 import type { BrowserKey, BrowserResult } from '../../shared/browser'
 import { BrowserFault } from './errors'
@@ -243,7 +244,27 @@ export async function pageAction<T>(tab: Tab, action: string,
   }
 
   if (useNativeClick) {
-    const point = readClickPoint(result.value)
+    const rawPoint = readClickPoint(result.value)
+
+    const useElectronPointer =
+      process.env.ORBIT_NATIVE_POINTER === 'electron' ||
+      (
+        process.env.ORBIT_NATIVE_POINTER !== 'cdp' &&
+        process.platform === 'linux' &&
+        (
+          process.env.XDG_SESSION_TYPE === 'wayland' ||
+          !!process.env.WAYLAND_DISPLAY
+        )
+      )
+
+    const zoom = tab.contents.getZoomFactor()
+
+    const point = useElectronPointer
+      ? {
+          x: Math.round(rawPoint.x * zoom) / zoom,
+          y: Math.round(rawPoint.y * zoom) / zoom,
+        }
+      : rawPoint
     const objectId = world.objectId
 
     const assertReady = () => {
@@ -261,74 +282,243 @@ export async function pageAction<T>(tab: Tab, action: string,
       }
     }
 
-    await dispatchNativeClick(
-      point,
+    async function settlePointerFrame() {
+      assertReady()
 
-      event => debuggerAPI.sendCommand(
-        'Input.dispatchMouseEvent',
-        event,
-      ),
+      const response = await debuggerAPI.sendCommand(
+        'Runtime.callFunctionOn',
+        {
+          objectId,
 
-      assertReady,
+          functionDeclaration: `function() {
+            return new Promise(resolve => {
+              const timer = setTimeout(
+                () => resolve(false), 350
+              )
 
-      async () => {
-        const checked = await debuggerAPI.sendCommand(
+              requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                  clearTimeout(timer)
+                  resolve(true)
+                })
+              })
+            })
+          }`,
+
+          awaitPromise: true,
+          returnByValue: true,
+        },
+      )
+
+      assertReady()
+
+      if (response.result?.value !== true) {
+        throw new BrowserFault(
+          'page_unavailable',
+          'Chromium did not settle the pointer target.'
+        )
+      }
+    }
+
+    assertReady()
+    tab.contents.focus()
+
+    await debuggerAPI.sendCommand('Page.bringToFront')
+
+    assertReady()
+
+    try {
+      await debuggerAPI.sendCommand(
+        'Emulation.setFocusEmulationEnabled',
+        { enabled: true },
+      )
+
+      assertReady()
+
+      // Let scrolling and focus changes reach
+      // Chromium's rendering pipeline.
+      await settlePointerFrame()
+
+      await dispatchNativeClick(
+        point,
+
+        async event => {
+          assertReady()
+
+          const type =
+            event.type === 'mouseMoved'
+              ? 'mouseMove'
+              : event.type === 'mousePressed'
+                ? 'mouseDown'
+                : 'mouseUp'
+
+          const expected = {
+            type,
+            x: Math.round(event.x * zoom),
+            y: Math.round(event.y * zoom),
+            ...(type !== 'mouseMove'
+              ? { button: 'left' as const }
+              : {}),
+          } as const
+
+          if (
+            process.env.ORBIT_POINTER_DIAGNOSTICS === '1'
+          ) {
+            console.log(
+              '[Orbit mouse dispatch]',
+              useElectronPointer ? 'Electron' : 'CDP',
+              JSON.stringify(expected),
+            )
+          }
+
+          await withAgentMouseEvent(
+            tab.contents,
+            expected,
+            async () => {
+              if (!useElectronPointer) {
+                await debuggerAPI.sendCommand(
+                  'Input.dispatchMouseEvent',
+                  event,
+                )
+                return
+              }
+
+              tab.contents.sendInputEvent({
+                type,
+                x: expected.x,
+                y: expected.y,
+                ...(type !== 'mouseMove'
+                  ? {
+                      button: 'left' as const,
+                      clickCount: 1,
+                    }
+                  : {}),
+              })
+
+              // Electron queues input asynchronously.
+              // Keep this single-event permit active
+              // until the renderer has processed a frame.
+              await settlePointerFrame()
+            },
+          )
+        },
+
+        assertReady,
+
+        async () => {
+          // Hover may change the rendered target.
+          await settlePointerFrame()
+
+          const checked = await debuggerAPI.sendCommand(
+            'Runtime.callFunctionOn',
+            {
+              objectId,
+              functionDeclaration:
+                'function(action, payload, deadline) { return this.run(action, payload, deadline); }',
+              arguments: [
+                { value: 'click' },
+                { value: {
+                  ...payload,
+                  ...point,
+                  nativeClick: 'verify',
+                } },
+                { value: deadline },
+              ],
+              returnByValue: true,
+            },
+          )
+
+          assertReady()
+
+          const verification = checked.result?.value as
+            BrowserResult<unknown> | undefined
+
+          if (!verification) {
+            throw new BrowserFault(
+              'page_unavailable',
+              'Could not revalidate the native click target.',
+            )
+          }
+
+          if (!verification.ok) {
+            throw new BrowserFault(
+              verification.error.code,
+              verification.error.message,
+            )
+          }
+
+          const confirmed = readClickPoint(
+            verification.value,
+          )
+
+          if (
+            confirmed.x !== point.x ||
+            confirmed.y !== point.y
+          ) {
+            throw new BrowserFault(
+              'stale_reference',
+              'The click position changed.',
+            )
+          }
+        },
+
+        () => !tab.contents.isDestroyed() &&
+          tab.revision === revision &&
+          tab.view.getVisible(),
+      )
+
+      signal.throwIfAborted()
+
+      if (
+        !tab.contents.isDestroyed() &&
+        tab.revision === revision &&
+        !tab.contents.isLoadingMainFrame()
+      ) {
+        if (useElectronPointer) {
+          await settlePointerFrame()
+        }
+
+        const response = await debuggerAPI.sendCommand(
           'Runtime.callFunctionOn',
           {
             objectId,
             functionDeclaration:
-              'function(action, payload, deadline) { return this.run(action, payload, deadline); }',
-            arguments: [
-              { value: 'click' },
-              { value: {
-                ...payload,
-                ...point,
-                nativeClick: 'verify',
-              } },
-              { value: deadline },
-            ],
+              'function() { return this.takeNativeClickReceipt(); }',
             returnByValue: true,
           },
         )
 
-        assertReady()
-
-        const verification = checked.result?.value as
-          BrowserResult<unknown> | undefined
-
-        if (!verification) {
-          throw new BrowserFault(
-            'page_unavailable',
-            'Could not revalidate the native click target.',
-          )
-        }
-
-        if (!verification.ok) {
-          throw new BrowserFault(
-            verification.error.code,
-            verification.error.message,
-          )
-        }
-
-        const confirmed = readClickPoint(
-          verification.value,
-        )
+        const receipt = response.result?.value as {
+          pressed?: boolean
+          released?: boolean
+          clicked?: boolean
+        } | undefined
 
         if (
-          confirmed.x !== point.x ||
-          confirmed.y !== point.y
+          tab.revision === revision &&
+          !tab.contents.isLoadingMainFrame() &&
+          !receipt?.clicked
         ) {
           throw new BrowserFault(
-            'stale_reference',
-            'The click position changed.',
+            'not_interactive',
+            'Native click delivery could not be verified (' +
+            (useElectronPointer ? 'Electron' : 'CDP') +
+            '). ' +
+            'Press: ' + Boolean(receipt?.pressed) +
+            ', release: ' + Boolean(receipt?.released) +
+            '. Outcome uncertain; observe before continuing.',
           )
         }
-      },
+      }
 
-      () => !tab.contents.isDestroyed() &&
-        tab.revision === revision &&
-        tab.view.getVisible(),
-    )
+    } finally {
+      if (!tab.contents.isDestroyed()) {
+        await debuggerAPI.sendCommand(
+          'Emulation.setFocusEmulationEnabled',
+          { enabled: false },
+        ).catch(() => {})
+      }
+    }
 
     signal.throwIfAborted()
 

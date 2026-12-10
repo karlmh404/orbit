@@ -1,3 +1,6 @@
+import { readPublicSources } from './deep-research'
+import { publicSourceURL } from './deep-research/network'
+import { readerObservation } from './deep-research/evidence'
 import {
   parseProcedureTask,
   runProcedureTask,
@@ -61,6 +64,7 @@ export class PauseRun extends Error {}
 
 type scopeFactory = ReturnType<typeof createScope>
 interface Dependencies {
+  readPublicSources?: typeof readPublicSources
   procedures?: () => ProceduralStore
   provider: Pick<ModelProvider, 'stream'>
   environment(scope: scopeFactory): AgentEnvironment
@@ -257,6 +261,204 @@ export function createAgent(deps: Dependencies) {
     session.last = message
   }
 
+  function deepResearchEnabled(session: Session) {
+    return !!session.research &&
+      !session.scheduledResearch &&
+      /^\[deep-research\](?:\s|$)/.test(
+        session.run.objective
+      ) &&
+      !/\[memory(?::|\])/i.test(
+        session.run.objective
+      )
+  }
+
+  async function readResearchBatch(
+    session: Session,
+    input: string[],
+    signal: AbortSignal,
+  ): Promise<number> {
+    signal.throwIfAborted()
+
+    const research = session.research
+
+    if (!research) return 0
+
+    const urls = [...new Set(input)].slice(0, 3)
+
+    const remaining = () =>
+      session.run.budgets.actions -
+      session.run.actions
+
+    const attempted = new Set<string>()
+    const handled = new Set<string>()
+
+    if (deepResearchEnabled(session)) {
+      const eligible: string[] = []
+
+      // Reserve two browser actions per attempted
+      // static read, in case fallback is necessary.
+      const limit = Math.min(
+        3, Math.floor(remaining() / 3)
+      )
+
+      for (const raw of urls) {
+        if (eligible.length >= limit) break
+
+        if (
+          research.visits.has(raw) ||
+          isSearchResults(raw)
+        ) continue
+
+        let url: URL
+
+        try {
+          url = new URL(raw)
+        } catch {
+          continue
+        }
+
+        // Reuse trusted task scope before permitting
+        // any direct network request.
+        if (
+          !session.scope.allowsNavigation(url) ||
+          !session.scope.network.allowsRequest(
+            url, 'GET', true,
+          )
+        ) {
+          handled.add(raw)
+          continue
+        }
+
+        if (!publicSourceURL(
+          raw, [url.hostname]
+        )) continue
+
+        eligible.push(raw)
+      }
+
+      if (eligible.length) {
+        const hosts = [...new Set(
+          eligible.map(raw => new URL(raw).hostname)
+        )]
+
+        // Count every requested source against the
+        // original action budget, including failures.
+        session.run.actions += eligible.length
+
+        for (const raw of eligible) {
+          attempted.add(raw)
+        }
+
+        session.run.current =
+          'Reading public sources concurrently'
+
+        phase(session, 'observing')
+
+        log(
+          session, 'state',
+          'Lightweight reader retrieving ' +
+            eligible.length + ' public source(s).',
+        )
+
+        const reader =
+          deps.readPublicSources ?? readPublicSources
+
+        let results: Awaited<
+          ReturnType<typeof readPublicSources>
+        > = []
+
+        try {
+          results = await reader({
+            urls: eligible,
+            allowedHosts: hosts,
+            query: session.run.objective + ' ' +
+              ([...research.searches].at(-1) ?? ''),
+            signal,
+          })
+        } catch {
+          signal.throwIfAborted()
+          // Unavailable reader: continue through
+          // the normal authorized browser path.
+        }
+
+        signal.throwIfAborted()
+
+        for (const raw of eligible) {
+          const result = results.find(
+            item => item.url === raw
+          )
+
+          if (!result) continue
+
+          if (result.status === 'duplicate') {
+            research.visits.set(raw, 'irrelevant')
+            handled.add(raw)
+            continue
+          }
+
+          if (result.status !== 'read') continue
+
+          if (result.document.url !== raw) continue
+
+          const id =
+            (session.records.at(-1)?.id ?? 0) + 1
+
+          const record = readerObservation(
+            result.document, id,
+          )
+
+          if (!record) continue
+
+          session.records.push(record)
+
+          if (session.records.length > 10) {
+            session.records.shift()
+          }
+
+          // Preserve sourcePage: the lightweight
+          // reader did not navigate Chromium.
+          research.visits.set(raw, 'read')
+
+          handled.add(raw)
+
+          log(
+            session,
+            'observation',
+            'Reader observation ' + id +
+              ' · ' + record.page.title,
+          )
+        }
+
+        session.last =
+          'Public reader finished. Review extracted ' +
+          'source evidence and browser fallbacks.'
+      }
+    }
+
+    // Existing browser path, including every
+    // normal navigation and permission check.
+    for (const url of urls) {
+      signal.throwIfAborted()
+
+      if (
+        handled.has(url) ||
+        research.visits.has(url)
+      ) continue
+
+      if (remaining() < 2) break
+
+      attempted.add(url)
+
+      await action(session, {
+        kind: 'action',
+        tool: 'browser.navigate',
+        args: { url },
+      }, signal)
+    }
+
+    return attempted.size
+  }
+
   function rankedSourceURLs(session: Session): string[] {
     const research = session.research
     const record = session.sourcePage
@@ -352,7 +554,10 @@ export function createAgent(deps: Dependencies) {
     const parsed = tool?.schema.safeParse(decision.args)
     if (!tool || !parsed?.success) return recover(session, signal, 'invalid_arguments', 'The model selected an unknown tool or supplied invalid arguments.')
     const args = parsed.data as Record<string, unknown>
-    const before = session.records.at(-1)
+    const before = session.research
+      ? session.sourcePage
+      : session.records.at(-1)
+
     const element = before?.page.elements.find(({ ref }) => ref === args.ref)
     const url = session.env.url()
     const research = session.research
@@ -1317,7 +1522,13 @@ export function createAgent(deps: Dependencies) {
               await recover(session, signal, 'criteria_changed', 'Completion criteria are fixed after planning.')
               break
             }
-            if (decision.research || session.scheduledResearch) session.research = { searches: new Set(), visits: new Map(),
+            if (
+              decision.research ||
+              session.scheduledResearch ||
+              /^\[deep-research\](?:\s|$)/.test(
+                session.run.objective
+              )
+            ) session.research = { searches: new Set(), visits: new Map(),
               cookies: new Set(), searchResults: new Set(), searchPages: new Set(), reviewed: new Set() }
             session.run.plan = decision.steps.map((step) => clean(step, 180))
             session.run.criteria = decision.criteria.map((criterion) => clean(criterion, 180))
@@ -1374,6 +1585,12 @@ export function createAgent(deps: Dependencies) {
                 session.run.actions + 2 <=
                   session.run.budgets.actions,
 
+              visitBatch: deepResearchEnabled(session)
+                ? urls => readResearchBatch(
+                  session, urls, signal,
+                )
+                : undefined,
+
               visit: url => action(session, {
                 kind: 'action',
                 tool: 'browser.navigate',
@@ -1420,9 +1637,17 @@ export function createAgent(deps: Dependencies) {
             if (session.run.actions + 2 > session.run.budgets.actions) {
               throw new EndRun('The remaining action budget cannot load and verify another source.')
             }
-            for (const url of unique.slice(0, allotment)) {
-              if (session.run.actions + 2 > session.run.budgets.actions) break
-              await action(session, { kind: 'action', tool: 'browser.navigate', args: { url } }, signal)
+            if (deepResearchEnabled(session)) {
+              await readResearchBatch(
+                session,
+                unique.slice(0, allotment),
+                signal,
+              )
+            } else {
+              for (const url of unique.slice(0, allotment)) {
+                if (session.run.actions + 2 > session.run.budgets.actions) break
+                await action(session, { kind: 'action', tool: 'browser.navigate', args: { url } }, signal)
+              }
             }
             if (session.run.actions + 2 > session.run.budgets.actions) session.last = 'Review the collected observations now; the budget cannot load another source.'
             break
@@ -1682,6 +1907,7 @@ export function createAgent(deps: Dependencies) {
       return { ok: true }
     },
     dispose() {
+      if (disposed) return
       disposed = true
       if (current && !terminalRun(current.run.status)) {
         current.segment?.abort()
