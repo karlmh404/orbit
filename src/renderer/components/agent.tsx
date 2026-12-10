@@ -61,7 +61,16 @@ export function AgentPanel({ api, task, account, model, selectModel, chatRunning
   const [pending, setPending] = useState(false)
   const live = task && !terminalRun(task.status)
   const locked = live && task.status !== 'paused'
-  const ready = !!account?.sharing && !!model && !account.busy && !chatRunning
+  const nativeProcedure =
+    /^\\s*\\[(learn|replay)-procedure\\]/i.test(objective)
+
+  const ready =
+    !chatRunning &&
+    !account?.busy &&
+    (
+      nativeProcedure ||
+      (!!account?.sharing && !!model)
+    )
 
   async function act(operation: () => Promise<AgentReply>) {
     setPending(true)
@@ -126,7 +135,10 @@ export function AgentPanel({ api, task, account, model, selectModel, chatRunning
       {!live && <form className="agent-form" onSubmit={(event) => {
         event.preventDefault()
         if (!ready || !objective.trim()) return
-        void act(() => api.start({ objective, model, budgets, allowedHosts: hosts.split(',').map((host) => host.trim()).filter(Boolean) }))
+        void act(() => api.start({
+          objective,
+          model: nativeProcedure ? 'native-procedure' : model,
+          budgets, allowedHosts: hosts.split(',').map((host) => host.trim()).filter(Boolean) }))
       }}>
         <h3><ListChecks size={17} /> New browser task</h3>
         <label>Objective
@@ -134,8 +146,13 @@ export function AgentPanel({ api, task, account, model, selectModel, chatRunning
             placeholder="Describe the browser task and how to verify the result."
             onChange={(event) => setObjective(event.target.value)} />
         </label>
+        {nativeProcedure && <p className="agent-caption">
+          Native procedure mode: no AI requests.
+          Successful routes are saved locally.
+          Use public website navigation labels only.
+        </p>}
         <label>Model
-          <select aria-label="Agent model" value={model} disabled={!account?.models.length || pending}
+          <select aria-label="Agent model" value={model} disabled={nativeProcedure || !account?.models.length || pending}
             onChange={(event) => selectModel(event.target.value)}>
             {!account?.models.length && <option value="">No models available</option>}
             {account?.models.map((item) => <option key={item.slug} value={item.slug}>{item.displayName}</option>)}

@@ -59,11 +59,11 @@ export class ToolRegistry {
 const descriptions: Record<BrowserCommand, [string, AgentRisk, number]> = {
   'browser.navigate': ['Navigate the agent tab to an absolute HTTP(S) URL.', 'reversible', 26_000],
   'browser.search': ['Search with the configured search engine. Supply a short public query.', 'read_only', 26_000],
-  'browser.observe': ['Read bounded visible text and discover current interactive references.', 'read_only', 6_000],
+  'browser.observe': ['Read prioritized page content and controls. Optional focus finds controls by their labels, even on crowded pages.', 'read_only', 6_000],
   'browser.click': ['Activate a current element reference. Non-link actions generally require review.', 'submission', 6_000],
   'browser.type': ['Replace a field with exact text explicitly provided in the user objective.', 'reversible', 6_000],
   'browser.select': ['Choose a native select option by its exact label.', 'reversible', 6_000],
-  'browser.scroll': ['Scroll the current document by x/y pixels.', 'reversible', 6_000],
+  'browser.scroll': ['Scroll the document by x/y pixels, or scroll a nested region using an anchorRef from the latest observation.', 'reversible', 6_000],
   'browser.press_key': ['Native key input requires manual intervention in agent mode.', 'sensitive', 6_000],
   'browser.screenshot': ['Screenshots require manual review and are unavailable to the text-only model.', 'sensitive', 6_000],
   'browser.wait': ['Wait for load, navigation, or a bounded duration.', 'read_only', 26_000],
@@ -173,6 +173,18 @@ export function createAgentEnvironment(browser: Workspace, scope: ReturnType<typ
       const current = active()?.url
       const url = current ? webURL(current) : undefined
       if (url && !scope.allowsNavigation(url)) return blocked('out_of_scope', 'The page navigated outside the approved scope.')
+      if (
+        name === 'browser.scroll' &&
+        'moved' in result.value
+      ) {
+        return {
+          ok: true,
+          summary: result.value.moved
+            ? 'The scroll region moved. Inspect the new observation.'
+            : 'No scroll movement occurred. The region may be at its boundary.',
+        }
+      }
+
       return { ok: true, summary: current ? `Browser action finished at ${clean(safeObservationURL(current), 160)}.` : 'Browser action finished.' }
     } finally { scope.allowSubmission() }
   }

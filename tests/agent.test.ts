@@ -371,3 +371,169 @@ it('rejects cookie consent once and continues past CAPTCHA without attempting a 
   expect(test.trail).toEqual(['browser.navigate', 'browser.observe', 'browser.navigate', 'browser.observe', 'browser.click', 'browser.observe'])
   expect(test.runTool.mock.calls.find(([tool]) => tool === 'browser.click')?.[3]).toBe('cookie_reject')
 })
+
+
+describe('compiled form workflows', () => {
+  const workflow = {
+    kind: 'workflow',
+    observation: 1,
+    steps: [
+      {
+        operation: 'type',
+        ref: makeRef(1),
+        text: 'Orbit Autonomous Agent',
+      },
+      {
+        operation: 'select',
+        ref: makeRef(2),
+        label: 'South',
+      },
+    ],
+  }
+
+  it('executes two verified fields in one model decision', async () => {
+    const prepared = new Set<string>()
+
+    const test = setup(
+      [plan, go, workflow, click, verify()],
+      (name, _count, args) => {
+        if (
+          name !== 'browser.type' &&
+          name !== 'browser.select'
+        ) return
+
+        prepared.add((args as { ref: string }).ref)
+
+        test.setFields(fields.map(field => ({
+          ...field,
+          preparationMatches: prepared.has(field.ref)
+            ? true : undefined,
+        })))
+
+        return {
+          ok: true,
+          summary: 'Verified field.',
+          formState: { changed: true },
+        }
+      },
+    )
+
+    test.start()
+
+    const result = await test.finished()
+
+    expect(result.status).toBe('completed')
+    expect(result.modelRequests).toBe(5)
+    expect(result.actions).toBe(9)
+
+    expect(test.trail).toEqual([
+      'browser.navigate',
+      'browser.observe',
+      'browser.type',
+      'browser.observe',
+      'browser.select',
+      'browser.observe',
+      'browser.click',
+      'browser.observe',
+      'browser.observe',
+    ])
+  })
+
+  it('stops when the first field loses verification', async () => {
+    const test = setup(
+      [plan, go, workflow],
+      (name) => {
+        if (name !== 'browser.type') return
+
+        return {
+          ok: true,
+          summary: 'Unconfirmed field.',
+          formState: { changed: true },
+        }
+      },
+    )
+
+    test.start()
+
+    await test.finished()
+
+    expect(test.trail).toContain('browser.type')
+    expect(test.trail).not.toContain('browser.select')
+    expect(test.trail).not.toContain('browser.click')
+  })
+
+  it('stops when a later control changes identity', async () => {
+    const test = setup(
+      [plan, go, workflow],
+      (name) => {
+        if (name !== 'browser.type') return
+
+        test.setFields(fields.map(field =>
+          field.ref === makeRef(1)
+            ? { ...field, preparationMatches: true }
+            : field.ref === makeRef(2)
+              ? { ...field, label: 'Different field' }
+              : field,
+        ))
+
+        return {
+          ok: true,
+          summary: 'Verified field.',
+          formState: { changed: true },
+        }
+      },
+    )
+
+    test.start()
+
+    await test.finished()
+
+    expect(test.trail).toContain('browser.type')
+    expect(test.trail).not.toContain('browser.select')
+  })
+
+  it('rejects unprovided values before any mutation', async () => {
+    const test = setup([
+      plan,
+      go,
+      {
+        ...workflow,
+        steps: [
+          workflow.steps[0],
+          {
+            operation: 'select',
+            ref: makeRef(2),
+            label: 'North',
+          },
+        ],
+      },
+    ])
+
+    test.start()
+    await test.finished()
+
+    expect(test.trail).not.toContain('browser.type')
+    expect(test.trail).not.toContain('browser.select')
+  })
+
+  it('rejects an outdated observation', async () => {
+    const test = setup([
+      plan, go, { ...workflow, observation: 99 },
+    ])
+
+    test.start()
+    await test.finished()
+
+    expect(test.trail).not.toContain('browser.type')
+  })
+
+  it('preserves the action budget', async () => {
+    const test = setup([plan, go, workflow])
+
+    test.start({ budget: 4 })
+
+    await test.finished()
+
+    expect(test.trail).not.toContain('browser.type')
+  })
+})

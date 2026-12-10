@@ -1,0 +1,142 @@
+import type { AgentSkill } from './types'
+
+export const builtInSkills: readonly AgentSkill[] = [
+  {
+    id: 'job-discovery',
+    version: 1,
+    title: 'Job discovery',
+    description: 'Find and verify relevant job opportunities.',
+    triggers: [
+      'internship', 'internships', 'stage', 'stages',
+      'job opening', 'job opportunities', 'job search',
+      'emploi', 'offre emploi', 'offres emploi',
+      'offre de stage', 'offres de stage',
+      'recrutement', 'recruitment', 'hiring',
+      'career opportunities', 'alternance', 'cdi',
+    ],
+    instructions: [
+      'Prefer original employer listings over aggregators.',
+      'Verify title, location, contract type, requirements and availability against direct page evidence.',
+      'Distinguish confirmed requirements from inferred suitability.',
+      'Deduplicate listings by employer, title and actual destination.',
+      'Never assume that a search result means a position is still open.',
+      'Discovery does not authorize applying or submitting personal information.',
+    ],
+  },
+
+  {
+    id: 'deep-research',
+    version: 1,
+    title: 'Deep research',
+    description: 'Investigate questions using independent sources.',
+    researchOnly: true,
+    triggers: [
+      'research', 'investigate', 'analyze', 'analyse',
+      'deep search', 'deep research', 'fact check',
+      'compare sources', 'recherche approfondie',
+      'rechercher', 'recherche', 'enquete',
+      'etude', 'verifier', 'investigation',
+      'internship', 'offres de stage',
+    ],
+    instructions: [
+      'Break the objective into concrete evidence requirements.',
+      'Use primary sources first and independent corroboration when available.',
+      'Batch independent source discovery and review using existing research operations.',
+      'Check dates, contradictions and missing evidence before concluding.',
+      'Do not treat search snippets or structured metadata as verified facts.',
+      'Preserve partial findings when the action budget is limited.',
+    ],
+  },
+
+  {
+    id: 'website-navigation',
+    version: 1,
+    title: 'Website navigation',
+    description: 'Navigate unfamiliar websites efficiently.',
+    triggers: [
+      'navigate', 'navigation', 'website',
+      'open page', 'find page', 'find section',
+      'locate page', 'browse', 'portal',
+      'site web', 'naviguer', 'trouver la page',
+      'ouvrir la page', 'rubrique', 'portail',
+    ],
+    instructions: [
+      'Inspect main landmarks, navigation and visible controls.',
+      'Use focused observation when a required control is absent.',
+      'Prefer observed destinations over guessed URLs.',
+      'Batch predictable same-origin navigation using browse_batch.',
+      'Stop repeated scrolling when the region has reached a boundary.',
+      'Re-observe whenever a control becomes stale or ambiguous.',
+    ],
+  },
+
+  {
+    id: 'product-comparison',
+    version: 1,
+    title: 'Product comparison',
+    description: 'Compare products, specifications and prices.',
+    triggers: [
+      'compare products', 'product comparison',
+      'best laptop', 'best phone', 'best product',
+      'price comparison', 'shopping', 'cheapest',
+      'specifications', 'compare prices',
+      'comparatif', 'comparer les prix',
+      'meilleur produit', 'moins cher',
+      'prix', 'caracteristiques techniques',
+    ],
+    instructions: [
+      'Compare equivalent variants and configurations.',
+      'Distinguish advertised prices from final costs.',
+      'Verify specifications against manufacturer documentation.',
+      'Check availability and distinguish offers from historical prices.',
+      'Report missing comparison attributes explicitly.',
+      'Never purchase or commit to a transaction as part of comparison.',
+    ],
+  },
+
+  {
+    id: 'form-preparation',
+    version: 1,
+    title: 'Form preparation',
+    description: 'Prepare and verify authorized form fields.',
+    triggers: [
+      'fill form', 'fill the form', 'fill out',
+      'form preparation', 'complete form',
+      'application form', 'prepare application',
+      'remplir', 'formulaire', 'candidature',
+      'preparer candidature', 'postuler',
+      'apply for',
+    ],
+    instructions: [
+      'Use only explicitly authorized information.',
+      'Identify required fields and distinguish them from optional fields.',
+      'Use workflow batching for independent compatible fields.',
+      'Verify preparation receipts and avoid filling the same field repeatedly.',
+      'Stop when information is missing or a control changes.',
+      'Form preparation never grants submission or file-upload permission.',
+    ],
+  },
+
+  {
+    id: 'data-extraction',
+    version: 1,
+    title: 'Structured data extraction',
+    description: 'Collect structured information from pages.',
+    triggers: [
+      'extract', 'extraction', 'collect data',
+      'table', 'list of', 'dataset', 'catalogue',
+      'directory', 'structured data',
+      'extraire', 'liste des', 'tableau',
+      'collecter', 'donnees', 'annuaire',
+      'recenser',
+    ],
+    instructions: [
+      'Determine the requested fields before collecting records.',
+      'Use main content and recognized metadata as discovery hints.',
+      'Verify each extracted value against observed page content.',
+      'Deduplicate records and retain their actual source URLs.',
+      'Use focused discovery and nested scrolling for paginated or dynamic lists.',
+      'Never invent missing fields or access restricted records.',
+    ],
+  },
+]

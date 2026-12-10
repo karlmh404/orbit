@@ -73,7 +73,7 @@ async function run(profile: string) {
       },
     },
   })
-  const timeout = setTimeout(() => app.exit(1), 30_000)
+  const timeout = setTimeout(() => app.exit(1), 90_000)
 
   try {
     assert.equal(agent.start(startSchema.parse({
@@ -131,6 +131,482 @@ async function run(profile: string) {
     const bulletin = await observe.execute({}, researchSignal, 'observe')
     assert.ok(bulletin.ok && bulletin.observation?.text.includes('The public bulletin was published on 4 April.'))
     assert.equal(bulletin.observation?.obstacle, undefined)
+    const perceptionSignal = AbortSignal.timeout(10_000)
+    const perceptionURL = new URL('perception', researchURL).href
+
+    assert.equal(
+      (await navigate.execute(
+        { url: perceptionURL }, perceptionSignal
+      )).ok, true
+    )
+
+    const french = await observe.execute(
+      {}, perceptionSignal, 'observe'
+    )
+
+    assert.ok(
+      french.ok &&
+      french.observation?.obstacle?.rejectRef
+    )
+
+    const accept = french.observation.elements.find(
+      item => item.label === 'Tout accepter'
+    )
+
+    assert.ok(accept)
+
+    assert.equal(
+      (await click.execute(
+        { ref: accept.ref },
+        perceptionSignal,
+        'cookie_reject'
+      )).ok,
+      false
+    )
+
+    assert.equal(
+      (await click.execute(
+        { ref: french.observation.obstacle.rejectRef },
+        perceptionSignal,
+        'cookie_reject'
+      )).ok,
+      true
+    )
+
+    const crowded = await observe.execute(
+      {}, perceptionSignal, 'observe'
+    )
+
+    assert.ok(crowded.ok && crowded.observation)
+    assert.ok(crowded.observation.elements.length <= 40)
+    assert.equal(crowded.observation.truncated, true)
+
+    assert.ok(crowded.observation.text.includes(
+      'The verified opportunity requires Python and machine learning skills.'
+    ))
+
+    const focused = await observe.execute(
+      { focus: 'Voir les opportunités disponibles' },
+      perceptionSignal,
+      'observe'
+    )
+
+    assert.ok(focused.ok && focused.observation)
+
+    const target = focused.observation.elements.find(
+      item => item.label === 'Voir les opportunités disponibles'
+    )
+
+    assert.ok(target, 'Targeted discovery must find the late control.')
+
+    assert.equal(
+      focused.observation.elements.some(
+        item => item.label === 'Hidden control'
+      ),
+      false
+    )
+
+    assert.ok(!JSON.stringify(focused.observation)
+      .includes('orbit-private-test-value'))
+
+    assert.equal(
+      (await click.execute(
+        { ref: target.ref },
+        perceptionSignal,
+        'link'
+      )).ok,
+      true
+    )
+
+    console.log('PASS adaptive perception, focused discovery, private field omission and French cookie rejection')
+
+    const semanticSignal = AbortSignal.timeout(10_000)
+
+    assert.equal(
+      (await navigate.execute({
+        url: new URL('semantic', researchURL).href
+      }, semanticSignal)).ok,
+      true
+    )
+
+    const semantic = await observe.execute(
+      { focus: 'Review opportunity' },
+      semanticSignal,
+      'observe'
+    )
+
+    assert.ok(semantic.ok && semantic.observation)
+
+    const snapshot = semantic.observation
+
+    assert.ok(snapshot.schemaTypes?.includes('JobPosting'))
+    assert.ok(snapshot.schemaTypes?.includes('Organization'))
+
+    assert.ok(
+      !snapshot.schemaTypes?.includes('UnknownCustomType')
+    )
+
+    assert.ok(
+      snapshot.accessibility?.headings.includes(
+        'Semantic fixture heading'
+      )
+    )
+
+    assert.ok(
+      snapshot.accessibility?.matches.some(
+        item => item.label === 'Review opportunity'
+      )
+    )
+
+    const serialized = JSON.stringify(snapshot)
+
+    assert.ok(!serialized.includes('orbit-ax-private-sentinel'))
+    assert.ok(!serialized.includes('orbit-metadata-private-sentinel'))
+
+    const ordinary = await observe.execute(
+      {}, semanticSignal, 'observe'
+    )
+
+    assert.ok(ordinary.ok && ordinary.observation)
+    assert.equal(ordinary.observation.accessibility, undefined)
+
+    console.log('PASS native accessibility and semantic metadata')
+
+    const nativeSignal = AbortSignal.timeout(15_000)
+
+    assert.equal(
+      (await navigate.execute({
+        url: new URL('native-input', researchURL).href,
+      }, nativeSignal)).ok,
+      true
+    )
+
+    async function nativeRef(label: string) {
+      const current = await observe.execute(
+        {}, nativeSignal, 'observe',
+      )
+
+      assert.ok(current.ok && current.observation)
+
+      const element = current.observation.elements.find(
+        item => item.label === label,
+      )
+
+      assert.ok(element, 'Missing native fixture: ' + label)
+      return element.ref
+    }
+
+    // An overlay must prevent the click.
+    const covered = await click.execute(
+      { ref: await nativeRef('Native target') },
+      nativeSignal,
+      'approved',
+    )
+
+    assert.equal(covered.ok, false)
+
+    // Remove the overlay with an independently authorized action.
+    assert.equal(
+      (await click.execute(
+        { ref: await nativeRef('Remove cover') },
+        nativeSignal,
+        'approved',
+      )).ok,
+      true,
+    )
+
+    assert.equal(
+      (await click.execute(
+        { ref: await nativeRef('Native target') },
+        nativeSignal,
+        'approved',
+      )).ok,
+      true,
+    )
+
+    const trusted = await observe.execute(
+      {}, nativeSignal, 'observe',
+    )
+
+    assert.ok(
+      trusted.ok &&
+      trusted.observation?.text.includes(
+        'Trusted click verified',
+      ),
+    )
+
+    // Moving the mouse changes this button's label.
+    // The second reference check must reject the click.
+    const hover = await click.execute(
+      { ref: await nativeRef('Hover sensitive') },
+      nativeSignal,
+      'approved',
+    )
+
+    assert.equal(hover.ok, false)
+
+    const finalNative = await observe.execute(
+      {}, nativeSignal, 'observe',
+    )
+
+    assert.ok(
+      finalNative.ok &&
+      finalNative.observation?.text.includes(
+        'Trusted click verified',
+      ),
+    )
+
+    console.log('PASS native trusted clicks, overlay rejection and hover revalidation')
+
+    const textSignal = AbortSignal.timeout(15_000)
+
+    assert.equal(
+      (await navigate.execute({
+        url: new URL('native-text', researchURL).href,
+      }, textSignal)).ok,
+      true,
+    )
+
+    const type = research.registry.get('browser.type')!
+
+    async function textRef(label: string) {
+      const current = await observe.execute(
+        {}, textSignal, 'observe',
+      )
+
+      assert.ok(current.ok && current.observation)
+
+      const control = current.observation.elements.find(
+        item => item.label === label,
+      )
+
+      assert.ok(control, 'Missing text control: ' + label)
+
+      return control.ref
+    }
+
+    // Replace existing text, including Unicode characters.
+    const desired = 'Étudiant — recherche IA'
+
+    const typed = await type.execute({
+      ref: await textRef('Search phrase'),
+      text: desired,
+    }, textSignal, 'prepare')
+
+    assert.ok(typed.ok)
+    assert.equal(typed.formState?.changed, true)
+
+    const nativeTextPage = await observe.execute(
+      {}, textSignal, 'observe',
+    )
+
+    assert.ok(nativeTextPage.ok && nativeTextPage.observation)
+
+    assert.ok(nativeTextPage.observation.text.includes(
+      'Trusted text events: 1 / Value: ' + desired,
+    ))
+
+    assert.equal(
+      nativeTextPage.observation.elements.find(
+        element => element.label === 'Search phrase',
+      )?.preparationMatches,
+      true,
+    )
+
+    // Identical requests must not send text twice.
+    const repeatedText = await type.execute({
+      ref: await textRef('Search phrase'),
+      text: desired,
+    }, textSignal, 'prepare')
+
+    assert.ok(repeatedText.ok)
+    assert.equal(repeatedText.formState?.changed, false)
+
+    // Refuse to type into an unintended field.
+    const redirectedText = await type.execute({
+      ref: await textRef('Redirect focus'),
+      text: 'Do not insert',
+    }, textSignal, 'prepare')
+
+    assert.equal(redirectedText.ok, false)
+
+    // Respect read-only and maximum-length constraints.
+    const readOnlyText = await type.execute({
+      ref: await textRef('Read only field'),
+      text: 'Changed',
+    }, textSignal, 'prepare')
+
+    assert.equal(readOnlyText.ok, false)
+
+    const oversizedText = await type.execute({
+      ref: await textRef('Short field'),
+      text: 'Too long',
+    }, textSignal, 'prepare')
+
+    assert.equal(oversizedText.ok, false)
+
+    const finalTextPage = await observe.execute(
+      {}, textSignal, 'observe',
+    )
+
+    assert.ok(finalTextPage.ok && finalTextPage.observation)
+
+    assert.ok(finalTextPage.observation.text.includes(
+      'Trusted text events: 1 / Value: ' + desired,
+    ))
+
+    assert.ok(finalTextPage.observation.text.includes(
+      'Other field untouched',
+    ))
+
+    console.log('PASS native Unicode text replacement, idempotency, focus protection and field constraints')
+
+    const scrollSignal = AbortSignal.timeout(15_000)
+
+    assert.equal(
+      (await navigate.execute({
+        url: new URL('nested-scroll', researchURL).href,
+      }, scrollSignal)).ok,
+      true,
+    )
+
+    const scroll = research.registry.get('browser.scroll')!
+
+    async function scrollObservation() {
+      const result = await observe.execute(
+        {}, scrollSignal, 'observe',
+      )
+
+      assert.ok(result.ok && result.observation)
+      return result.observation
+    }
+
+    const initialScroll = await scrollObservation()
+
+    const scrollAnchor = initialScroll.elements.find(
+      element => element.label === 'Result anchor',
+    )
+
+    const outsideControl = initialScroll.elements.find(
+      element => element.label === 'Outside control',
+    )
+
+    assert.ok(scrollAnchor && outsideControl)
+
+    const initialRegion = initialScroll.scrollRegions?.find(
+      item => item.anchorRef === scrollAnchor.ref,
+    )
+
+    assert.ok(initialRegion)
+    assert.equal(initialRegion.y, 0)
+    assert.ok(initialRegion.maxY > 500)
+
+    // Scroll the nested panel without moving the page.
+    assert.equal(
+      (await scroll.execute({
+        ref: scrollAnchor.ref,
+        y: 450,
+      }, scrollSignal)).ok,
+      true,
+    )
+
+    // Wait for the fixture's asynchronous scroll event.
+    const wait = research.registry.get('browser.wait')!
+
+    assert.equal(
+      (await wait.execute({
+        until: 'duration',
+        ms: 150,
+      }, scrollSignal)).ok,
+      true,
+    )
+
+    const nestedScroll = await scrollObservation()
+
+    assert.equal(nestedScroll.position?.y, 0)
+
+    assert.ok(
+      nestedScroll.scrollRegions?.some(
+        item => item.y >= 120
+      ),
+    )
+
+    assert.ok(
+      nestedScroll.elements.some(
+        item => item.label === 'Newly loaded opportunity'
+      ),
+    )
+
+    // A reference outside a panel must not cause
+    // unexpected scrolling of the outer document.
+    assert.equal(
+      (await scroll.execute({
+        ref: outsideControl.ref,
+        y: 450,
+      }, scrollSignal)).ok,
+      false,
+    )
+
+    const beforeBoundary = await scrollObservation()
+    const activeRegion = beforeBoundary.scrollRegions?.[0]
+
+    assert.ok(activeRegion)
+
+    // Reach the panel's bottom.
+    assert.equal(
+      (await scroll.execute({
+        ref: activeRegion.anchorRef,
+        y: 4000,
+      }, scrollSignal)).ok,
+      true,
+    )
+
+    const bottom = await scrollObservation()
+    const bottomRegion = bottom.scrollRegions?.[0]
+
+    assert.ok(bottomRegion)
+    assert.equal(bottomRegion.y, bottomRegion.maxY)
+
+    // Repeating a scroll at the boundary reports no
+    // movement rather than pretending to advance.
+    const boundary = await scroll.execute({
+      ref: bottomRegion.anchorRef,
+      y: 450,
+    }, scrollSignal)
+
+    assert.ok(boundary.ok)
+    assert.ok(boundary.summary.includes('No scroll movement'))
+
+    // Document scrolling still works without a ref.
+    assert.equal(
+      (await scroll.execute({
+        y: 250,
+      }, scrollSignal)).ok,
+      true,
+    )
+
+    const outer = await scrollObservation()
+
+    assert.ok((outer.position?.y ?? 0) > 0)
+
+    // Navigate and verify that the old anchor is stale.
+    assert.equal(
+      (await navigate.execute({
+        url: researchURL,
+      }, scrollSignal)).ok,
+      true,
+    )
+
+    assert.equal(
+      (await scroll.execute({
+        ref: scrollAnchor.ref,
+        y: 100,
+      }, scrollSignal)).ok,
+      false,
+    )
+
+    console.log('PASS nested scrolling, dynamic discovery, boundary detection and stale reference protection')
+
     research.lock(false)
     console.log('PASS real Chromium cookie rejection; the same policy refuses acceptance')
     console.log('PASS autonomous engine + real Chromium fixture + verified page evidence + persistent history')

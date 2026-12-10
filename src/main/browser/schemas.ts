@@ -13,11 +13,14 @@ export const keySchema = z.enum([
 export const browserArguments = {
   'browser.navigate': z.strictObject({ ...target, url }),
   'browser.search': z.strictObject({ ...target, query: z.string().trim().min(1).max(2048) }),
-  'browser.observe': z.strictObject(target),
+  'browser.observe': z.strictObject({
+    ...target,
+    focus: z.string().trim().min(1).max(160).optional(),
+  }),
   'browser.click': z.strictObject(element),
   'browser.type': z.strictObject({ ...element, text: z.string().max(16_000) }),
   'browser.select': z.strictObject({ ...element, label: z.string().min(1).max(240) }),
-  'browser.scroll': z.strictObject({ ...target, x: z.number().int().min(-4000).max(4000).optional(), y: z.number().int().min(-4000).max(4000) }),
+  'browser.scroll': z.strictObject({ ...target, ref: ref.optional(), x: z.number().int().min(-4000).max(4000).optional(), y: z.number().int().min(-4000).max(4000) }),
   'browser.press_key': z.strictObject({ ...target, key: keySchema }),
   'browser.screenshot': z.strictObject(target),
   'browser.wait': z.discriminatedUnion('until', [

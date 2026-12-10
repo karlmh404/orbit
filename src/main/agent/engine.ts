@@ -1,3 +1,13 @@
+import {
+  parseProcedureTask,
+  runProcedureTask,
+  isProcedureDestination,
+  type ProcedureTask,
+} from './skills/procedure-task'
+import type {
+  ProceduralStore,
+} from './skills/procedural'
+import { compileRecipe } from './skills/recipes'
 import { randomUUID } from 'node:crypto'
 import { identifyCVControl } from '../../shared/application-attachment'
 import { authorizeApplicationField } from './application-permissions'
@@ -18,6 +28,15 @@ import type { RunStore } from './history'
 import { authorize, createScope } from './permissions'
 import { requestDecision } from './model-turn'
 import type { Decision, StartInput } from './protocol'
+import {
+  runBrowseBatch,
+  type BrowseBatch,
+} from './browse-batch'
+import {
+  compileWorkflow,
+  matchesWorkflowControl,
+  type WorkflowDecision,
+} from './workflow'
 import { clean, sourceURL } from './redact'
 import type { AgentEnvironment, AgentTool, ToolResult } from './registry'
 import { isSearchResults, recordFindings, researchContext, researchURL } from './research'
@@ -42,6 +61,7 @@ export class PauseRun extends Error {}
 
 type scopeFactory = ReturnType<typeof createScope>
 interface Dependencies {
+  procedures?: () => ProceduralStore
   provider: Pick<ModelProvider, 'stream'>
   environment(scope: scopeFactory): AgentEnvironment
   store: RunStore
@@ -52,6 +72,8 @@ interface Dependencies {
 }
 
 interface Session {
+  procedureTask?: ProcedureTask
+  procedureStarted?: boolean
   scheduledResearch?: boolean
   formTask?: NativeFormTask
   formOpened?: boolean
@@ -83,6 +105,9 @@ interface Session {
 function fingerprint(record?: ObservationRecord) {
   const page = record?.page
   return page ? JSON.stringify([page.url, page.title, page.text, page.position,
+    page.scrollRegions?.map(
+      ({ x, y, maxX, maxY }) => [x, y, maxX, maxY]
+    ),
     page.elements.map(({ label, role, disabled, interaction }) => [label, role, disabled, interaction])]) : ''
 }
 
@@ -159,7 +184,9 @@ export function createAgent(deps: Dependencies) {
         if (!session.research && result.observation.intervention) throw new PauseRun(pauseReasons[result.observation.intervention])
         const page = sanitizeObservation(result.observation)
         const id = (session.records.at(-1)?.id ?? 0) + 1
-        session.records.push({ id, page, version: session.version, pageKey: session.research ? researchURL(session.env.url()) : undefined, readAt: Date.now() })
+        session.records.push({ id, page, version: session.version, pageKey: session.research ? researchURL(session.env.url()) : undefined, readAt: Date.now(),
+          focus: observation && typeof args.focus === 'string'
+            ? args.focus : undefined })
         if (session.records.length > 10) session.records.shift()
         log(session, 'observation', `Observation ${id} · ${page.title || sourceURL(page.url)} · ${page.elements.length} controls.`, tool.name)
       } else {
@@ -190,12 +217,17 @@ export function createAgent(deps: Dependencies) {
     return record
   }
 
-  async function observe(session: Session, signal: AbortSignal, searchPage = false): Promise<ObservationRecord | undefined> {
+  async function observe(
+    session: Session, signal: AbortSignal,
+    searchPage = false, focus?: string,
+  ): Promise<ObservationRecord | undefined> {
     if (!session.research && session.env.loginRequired()) throw new PauseRun(pauseReasons.authentication)
     if (!session.env.url()) return
     const tool = session.env.registry.get('browser.observe')
     if (!tool) throw new EndRun('The browser observation tool is unavailable.')
-    const result = await toolCall(session, tool, {}, signal, 'observe')
+    const result = await toolCall(
+      session, tool, focus ? { focus } : {}, signal, 'observe'
+    )
     if (result.ok && result.observation) {
       const record = session.records.at(-1)!
       session.sourcePage = record
@@ -328,7 +360,7 @@ export function createAgent(deps: Dependencies) {
     if (research) {
       const current = session.sourcePage
       const activeURL = researchURL(url)
-      if (tool.name === 'browser.observe' && current?.pageKey === activeURL && current.version === session.version &&
+      if (tool.name === 'browser.observe' && !args.focus && !current?.focus && current?.pageKey === activeURL && current.version === session.version &&
           !current.page.obstacle && !current.page.intervention && Date.now() - (current.readAt ?? 0) < 5000) {
         session.last = `Observation ${current.id} is still recent. Review its evidence or move to an unread source.`
         return
@@ -451,7 +483,7 @@ export function createAgent(deps: Dependencies) {
       const accepted = await requestApproval(session, 'submission', permission.message, sourceURL(url), signal)
       log(session, 'approval', accepted ? 'User approved this one interaction.' : 'User declined the interaction.')
       if (!accepted) return recover(session, signal, 'approval_denied', 'The user declined the external action.')
-      const refreshed = await observe(session, signal)
+      const refreshed = await observe(session, signal, false, before?.focus)
       const same = refreshed?.page.elements.find(({ ref }) => ref === args.ref)
       if (!same || same.disabled || same.interaction !== element?.interaction || same.label !== element?.label ||
           session.env.url() !== url || fingerprint(refreshed) !== fingerprint(before)) {
@@ -478,8 +510,23 @@ export function createAgent(deps: Dependencies) {
         state: result.formState.changed ? 'applied' : 'already_matched' })
       session.receipts = session.receipts.slice(-12)
     }
-    const after = result.observation ? session.records.at(-1) :
-      tool.name === 'browser.list_tabs' ? undefined : await observe(session, signal, tool.name === 'browser.search')
+    const after = result.observation
+      ? session.records.at(-1)
+      : tool.name === 'browser.list_tabs'
+        ? undefined
+        : await observe(
+          session, signal, tool.name === 'browser.search',
+          session.env.url() === url && formPreparation
+            ? before?.focus : undefined,
+        )
+
+    if (result.observation && after) {
+      session.sourcePage = after
+
+      if (research) {
+        await acceptObservation(session, after, signal)
+      }
+    }
     if (research && tool.name === 'browser.search') {
       const resultsURL = researchURL(session.env.url())
       if (resultsURL) research.searchPages.add(resultsURL)
@@ -502,6 +549,477 @@ export function createAgent(deps: Dependencies) {
     return tool.name === 'browser.search'
       ? Boolean(after)
       : true
+  }
+
+  async function prepareNativeProcedure(
+    session: Session,
+    signal: AbortSignal,
+  ) {
+    const task = session.procedureTask
+
+    if (!task || !deps.procedures) {
+      throw new EndRun('Procedural memory is unavailable.')
+    }
+
+    if (session.procedureStarted) {
+      throw new EndRun(
+        'An interrupted procedure cannot be replayed automatically. Start a new explicit task.'
+      )
+    }
+
+    session.procedureStarted = true
+
+    session.run.plan = [
+      'Open the authorized website root.',
+      'Resolve and execute the navigation recipe.',
+      'Verify the resulting page.',
+      'Update local procedural memory.',
+    ]
+
+    const criterion = 'Reach the verified navigation destination'
+
+    session.run.criteria = [criterion]
+
+    session.scope.allowSubmission(undefined)
+
+    log(
+      session, 'state',
+      'Executing native procedure without model requests.',
+    )
+
+    const store = deps.procedures()
+
+    try {
+      const result = await runProcedureTask(
+        task,
+        store,
+        {
+          remaining: () =>
+            session.run.budgets.actions -
+            session.run.actions,
+
+          async open(url) {
+            const success = await action(session, {
+              kind: 'action',
+              tool: 'browser.navigate',
+              args: { url },
+            }, signal)
+
+            const record = session.records.at(-1)
+
+            if (
+              success !== true ||
+              !record ||
+              record.version !== session.version ||
+              record.page.obstacle ||
+              record.page.intervention ||
+              session.env.url() !== url
+            ) return
+
+            return record.id
+          },
+
+          batch: compiled =>
+            executeBrowseBatch(
+              session, compiled, signal,
+            ),
+
+          async verify() {
+            const before = session.env.url()
+
+            const fresh = await observe(
+              session, signal,
+            )
+
+            if (
+              !fresh ||
+              fresh.version !== session.version ||
+              fresh.page.obstacle ||
+              fresh.page.intervention ||
+              session.env.url() !== before
+            ) return
+
+            return before
+          },
+        },
+        signal,
+      )
+
+      signal.throwIfAborted()
+
+      if (!result.ok) {
+        throw new EndRun(result.message)
+      }
+
+      session.run.verified = 1
+
+      const final = session.records.at(-1)
+
+      session.run.evidence = [{
+        criterion,
+        excerpt:
+          final?.page.url ??
+          sourceURL(result.destination),
+        source: sourceURL(result.destination),
+      }]
+
+      if (result.procedure) {
+        log(
+          session,
+          'verification',
+          'Procedure verified successfully ' +
+            result.procedure.successes +
+            ' time(s).',
+        )
+      }
+
+      const message = result.procedure
+        ? result.procedure.successes >= 2
+          ? 'Navigation verified. Procedure saved and reliability updated.'
+          : 'Navigation verified. Learn it once more before replay.'
+        : 'Navigation verified, but procedural memory storage was unavailable or full.'
+
+      finish(
+        session,
+        'completed',
+        message + ' No AI requests were used.',
+      )
+
+    } finally {
+      store.close()
+    }
+  }
+
+  async function executeBrowseBatch(
+    session: Session,
+    decision: BrowseBatch,
+    signal: AbortSignal,
+  ) {
+    // Research already has its own source batching.
+    // Private application workflows use dedicated execution.
+    if (
+      session.research ||
+      session.scheduledResearch ||
+      session.formTask ||
+      session.used.size > 0
+    ) {
+      await recover(
+        session, signal, 'batch_unavailable',
+        'Use ordinary actions or the dedicated research workflow.',
+        false,
+      )
+      return
+    }
+
+    session.scope.allowSubmission(undefined)
+
+    const result = await runBrowseBatch(
+      decision,
+      {
+        read() {
+          const record = session.records.at(-1)
+          const url = session.env.url()
+
+          if (
+            !record ||
+            !url ||
+            record.version !== session.version
+          ) return
+
+          return {
+            record,
+            url,
+            fingerprint: fingerprint(record),
+            remaining:
+              session.run.budgets.actions -
+              session.run.actions,
+          }
+        },
+
+        async execute(step) {
+          signal.throwIfAborted()
+
+          if (
+            session.procedureTask &&
+            step.tool === 'browser.navigate' &&
+            !isProcedureDestination(
+              session.procedureTask.origin,
+              String(step.args.url ?? ''),
+            )
+          ) return false
+
+          const tool = session.env.registry.get(step.tool)
+          const parsed = tool?.schema.safeParse(step.args)
+
+          if (!tool || !parsed?.success) return false
+
+          const record = session.records.at(-1)
+          const args = parsed.data as Record<string, unknown>
+          const url = session.env.url()
+
+          const permission = authorize({
+            tool: tool.name,
+            args,
+            risk: tool.risk,
+            objective: session.run.objective,
+            url,
+            local: session.scope.explicitlyLocal(url),
+            element: record?.version === session.version
+              ? record.page.elements.find(
+                element => element.ref === args.ref
+              )
+              : undefined,
+          })
+
+          // A batch can never trigger a submission approval.
+          // It must return control to the planner instead.
+          if (permission.kind !== 'allow') return false
+
+          return action(session, step, signal)
+        },
+      },
+      signal,
+    )
+
+    const message =
+      'Browse batch verified ' +
+      result.completed + '/' +
+      decision.steps.length + ' steps. ' +
+      result.reason
+
+    if (!result.attempted) {
+      await recover(
+        session, signal, 'batch_stopped',
+        message, false,
+      )
+      return result
+    }
+
+    session.last = message
+    log(session, 'state', message)
+    return result
+  }
+
+  async function executeWorkflow(
+    session: Session,
+    decision: WorkflowDecision,
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted()
+
+    const initial = session.records.at(-1)
+    const address = session.env.url()
+
+    // Keep scheduled research and private application
+    // preparation on their existing dedicated paths.
+    if (
+      session.research ||
+      session.scheduledResearch ||
+      session.formTask ||
+      session.used.size > 0 ||
+      !initial ||
+      !address ||
+      initial.version !== session.version
+    ) {
+      await recover(
+        session, signal, 'workflow_unavailable',
+        'Use ordinary actions for this task or obtain a fresh observation.',
+        false,
+      )
+      return
+    }
+
+    const compiled = compileWorkflow(
+      decision, initial, session.run.objective,
+    )
+
+    if (!compiled) {
+      await recover(
+        session, signal, 'invalid_workflow',
+        'Workflow fields must match the latest page and explicitly supplied objective values.',
+        false,
+      )
+      return
+    }
+
+    // Reserve one browser action for final verification.
+    if (
+      session.run.actions + compiled.length * 2 + 1 >
+      session.run.budgets.actions
+    ) {
+      await recover(
+        session, signal, 'workflow_budget',
+        'The workflow exceeds the remaining action budget. Use a smaller sequence.',
+        false,
+      )
+      return
+    }
+
+    // Preflight every proposed operation before any
+    // field changes. The normal action path performs
+    // the same authorization again at execution time.
+    for (const step of compiled) {
+      const tool = session.env.registry.get(
+        step.action.tool
+      )
+
+      const parsed = tool?.schema.safeParse(
+        step.action.args
+      )
+
+      if (!tool || !parsed?.success) {
+        await recover(
+          session, signal, 'invalid_workflow',
+          'A workflow step has invalid tool arguments.',
+          false,
+        )
+        return
+      }
+
+      const permission = authorize({
+        tool: tool.name,
+        args: parsed.data as Record<string, unknown>,
+        risk: tool.risk,
+        objective: session.run.objective,
+        element: step.control,
+        url: address,
+        local: session.scope.explicitlyLocal(address),
+      })
+
+      if (
+        permission.kind !== 'allow' ||
+        permission.pagePolicy !== 'prepare'
+      ) {
+        await recover(
+          session, signal, 'workflow_permission',
+          'A workflow operation requires separate review.',
+          false,
+        )
+        return
+      }
+    }
+
+    log(
+      session, 'state',
+      'Compiled ' + compiled.length +
+        ' locally validated workflow steps.',
+    )
+
+    // Do not retain an earlier submission permission.
+    session.scope.allowSubmission(undefined)
+
+    let completed = 0
+
+    const stop = (reason: string) => {
+      session.last =
+        'Workflow stopped after ' + completed +
+        '/' + compiled.length +
+        ' verified steps. ' + reason
+
+      log(session, 'state', session.last)
+    }
+
+    for (const step of compiled) {
+      signal.throwIfAborted()
+
+      const before = session.records.at(-1)
+
+      const current = before?.page.elements.find(
+        item => item.ref === step.control.ref
+      )
+
+      if (
+        session.env.url() !== address ||
+        !before ||
+        before.version !== session.version ||
+        before.page.obstacle ||
+        before.page.intervention ||
+        !matchesWorkflowControl(step.control, current)
+      ) {
+        stop('The page or target changed. Observe before continuing.')
+        return
+      }
+
+      if (
+        step.action.tool === 'browser.select' &&
+        !current?.options?.includes(
+          String(step.action.args.label)
+        )
+      ) {
+        stop('The requested option is no longer available.')
+        return
+      }
+
+      if (
+        session.run.actions + 3 >
+        session.run.budgets.actions
+      ) {
+        stop('The remaining action budget is too small.')
+        return
+      }
+
+      // Remove old receipts for this field. A previous
+      // success is not evidence of this operation.
+      session.receipts = session.receipts.filter(
+        receipt => receipt.ref !== step.control.ref
+      )
+
+      const succeeded = await action(
+        session, step.action, signal,
+      )
+
+      if (succeeded !== true) {
+        stop('An action failed. Review the latest observation.')
+        return
+      }
+
+      const after = session.records.at(-1)
+
+      const verifiedControl = after?.page.elements.find(
+        item => item.ref === step.control.ref
+      )
+
+      const receipt = session.receipts.find(
+        item =>
+          item.ref === step.control.ref &&
+          item.operation === step.action.tool
+      )
+
+      // action() already performs a fresh observation.
+      // Require actual post-action field confirmation
+      // before advancing to the next compiled step.
+      if (
+        session.env.url() !== address ||
+        !after ||
+        after.id <= before.id ||
+        after.version !== session.version ||
+        after.page.obstacle ||
+        after.page.intervention ||
+        !matchesWorkflowControl(
+          step.control, verifiedControl
+        ) ||
+        verifiedControl?.preparationMatches !== true ||
+        !receipt
+      ) {
+        stop('The resulting field state could not be verified.')
+        return
+      }
+
+      completed++
+
+      log(
+        session, 'verification',
+        'Verified workflow step ' + completed +
+          '/' + compiled.length + '.',
+      )
+    }
+
+    session.last =
+      'Workflow completed: ' + completed +
+      ' verified fields. Review the latest page. ' +
+      'No submission was performed.'
+
+    log(session, 'state', session.last)
   }
 
   async function prepareNativeForm(
@@ -771,6 +1289,11 @@ export function createAgent(deps: Dependencies) {
         session.receipts = []
         await observe(session, signal)
       }
+      if (session.procedureTask) {
+        await prepareNativeProcedure(session, signal)
+        return
+      }
+
       if (session.formTask) {
         await prepareNativeForm(session, signal)
         return
@@ -949,6 +1472,33 @@ export function createAgent(deps: Dependencies) {
               false,
             )
             break
+          case 'skill_recipe': {
+            const compiled = compileRecipe(decision)
+
+            log(
+              session,
+              'state',
+              'Executing built-in skill: ' +
+                decision.recipe.id + '@' +
+                decision.version,
+            )
+
+            await executeBrowseBatch(
+              session, compiled, signal,
+            )
+
+            break
+          }
+          case 'browse_batch':
+            await executeBrowseBatch(
+              session, decision, signal,
+            )
+            break
+          case 'workflow':
+            await executeWorkflow(
+              session, decision, signal,
+            )
+            break
           case 'action': await action(session, decision, signal); break
           case 'complete': await complete(session, decision, signal); break
           case 'pause': throw new PauseRun(pauseReasons[decision.reason])
@@ -1006,6 +1556,37 @@ export function createAgent(deps: Dependencies) {
       ) {
         return refuse('External API providers currently support public tasks only. Choose ChatGPT for personal memory.')
       }
+      let procedureTask: ProcedureTask | undefined
+
+      try {
+        procedureTask = parseProcedureTask(input.objective)
+      } catch {
+        return refuse(
+          'Use [learn-procedure] https://example.com/ | Careers | Internships, or [replay-procedure] https://example.com/.'
+        )
+      }
+
+      if (
+        procedureTask &&
+        (!deps.procedures || options?.scheduledResearch)
+      ) {
+        return refuse(
+          'Procedural tasks require explicit manual execution.'
+        )
+      }
+
+      if (
+        procedureTask &&
+        input.allowedHosts.length &&
+        !input.allowedHosts.includes(
+          new URL(procedureTask.origin).hostname
+        )
+      ) {
+        return refuse(
+          'The website is outside your allowed hosts.'
+        )
+      }
+
       let formTask: NativeFormTask | undefined
 
       try {
@@ -1014,7 +1595,7 @@ export function createAgent(deps: Dependencies) {
         return refuse('Invalid approved application form data.')
       }
 
-      if (!formTask && !deps.available(input.model)) return refuse('Connect ChatGPT and choose an available model before starting.')
+      if (!formTask && !procedureTask && !deps.available(input.model)) return refuse('Connect ChatGPT and choose an available model before starting.')
 
       if (
         options?.scheduledResearch &&
@@ -1028,13 +1609,22 @@ export function createAgent(deps: Dependencies) {
         ...input,
         objective: formTask.url,
         allowedHosts: [new URL(formTask.url).hostname],
+      } : procedureTask ? {
+        ...input,
+        allowedHosts: [
+          new URL(procedureTask.origin).hostname
+        ],
       } : input
 
       const scope = createScope(scopedInput)
       const run: AgentRun = { id: randomUUID(), status: 'queued', objective: formTask
           ? `Prepare approved application fields at ${new URL(formTask.url).origin}. No submission.`
           : clean(input.objective, 8000),
-        model: formTask ? 'native-form' : input.model,
+        model: formTask
+          ? 'native-form'
+          : procedureTask
+            ? 'native-procedure'
+            : input.model,
         budgets: input.budgets, allowedHosts: scopedInput.allowedHosts, plan: [], criteria: [], actions: 0, modelRequests: 0, failures: 0,
         recoveries: 0, startedAt: Date.now(), verified: 0, events: [], evidence: [] }
       const deadline = new AbortController()
@@ -1044,6 +1634,7 @@ export function createAgent(deps: Dependencies) {
       }, input.budgets.minutes * 60_000)
       timer.unref()
       current = {
+        procedureTask,
         scheduledResearch: options?.scheduledResearch,
         run, scope, formTask, env: deps.environment(scope), deadline, timer, last: '', initialized: false,
         records: [], receipts: [], failures: 0, used: new Set(), repeated: new Map(), version: 0, replans: 0 }
@@ -1077,6 +1668,11 @@ export function createAgent(deps: Dependencies) {
         session.segment.abort()
       } else {
         if (session.run.status !== 'paused' || session.segment) return refuse('This task is not ready to resume.')
+        if (session.procedureTask) {
+          return refuse(
+            'Stop this interrupted procedure and start a new explicit task.'
+          )
+        }
         if (!session.formTask && !deps.available(session.run.model)) return refuse('Restore the ChatGPT connection and model before resuming.')
         session.intent = undefined
         session.run.pausedReason = undefined

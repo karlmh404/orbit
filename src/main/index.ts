@@ -1,3 +1,4 @@
+import { createProceduralStore } from './agent/skills/procedural'
 import { registerApplicationsIpc } from './applications/ipc'
 import { createScheduler } from './scheduler/runner'
 import { openApplications } from './applications/store'
@@ -193,6 +194,9 @@ async function start() {
     publish: (state) => send('browser:update', state), shortcut: sendShortcut,
   })
   const agent = createAgent({
+    procedures: () => createProceduralStore(
+      join(app.getPath('userData'), 'procedures.sqlite'),
+    ),
     memoryContext: objective =>
       retrieveTaskMemory(app.getPath('userData'), objective),
     provider: agentProvider,

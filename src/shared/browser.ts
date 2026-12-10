@@ -36,7 +36,27 @@ export interface BrowserElement {
   destination?: string
 }
 
+export interface AccessibilitySummary {
+  landmarks: string[]
+  headings: string[]
+  controls: Record<string, number>
+  matches: { role: string; label: string }[]
+  depthLimited: boolean
+  scanLimited: boolean
+}
+
+export interface ScrollRegion {
+  anchorRef: string
+  x: number
+  y: number
+  maxX: number
+  maxY: number
+}
+
 export interface Observation {
+  scrollRegions?: ScrollRegion[]
+  accessibility?: AccessibilitySummary
+  schemaTypes?: string[]
   url: string
   title: string
   text: string
@@ -55,11 +75,11 @@ type ElementTarget = TabTarget & { ref: string }
 export interface BrowserCommands {
   'browser.navigate': TabTarget & { url: string }
   'browser.search': TabTarget & { query: string }
-  'browser.observe': TabTarget
+  'browser.observe': TabTarget & { focus?: string }
   'browser.click': ElementTarget
   'browser.type': ElementTarget & { text: string }
   'browser.select': ElementTarget & { label: string }
-  'browser.scroll': TabTarget & { x?: number; y: number }
+  'browser.scroll': TabTarget & { x?: number; y: number; ref?: string }
   'browser.press_key': TabTarget & { key: BrowserKey }
   'browser.screenshot': TabTarget
   'browser.wait': TabTarget & ({ until: 'load' } | { until: 'navigation'; sinceUrl: string } | { until: 'duration'; ms: number })
@@ -76,7 +96,12 @@ export interface BrowserOutputs {
   'browser.click': { ref: string }
   'browser.type': { ref: string; changed: boolean }
   'browser.select': { ref: string; changed: boolean }
-  'browser.scroll': { x: number; y: number }
+  'browser.scroll': {
+    x: number
+    y: number
+    moved?: boolean
+    region?: 'document' | 'nested'
+  }
   'browser.press_key': { key: BrowserKey }
   'browser.screenshot': { mimeType: 'image/jpeg'; base64: string; width: number; height: number }
   'browser.wait': BrowserTab

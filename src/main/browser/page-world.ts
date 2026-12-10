@@ -129,17 +129,195 @@ export function createPageWorld(prefix: string) {
 
   function cookieContainer() {
     return [...document.querySelectorAll('dialog[open],[role=dialog],[aria-modal=true],[id*="cookie" i],[id*="consent" i]')].slice(0, 60)
-      .find((node) => eligible(node) && /\b(?:cookies?|tracking|consent)\b/i.test(label(node) + ' ' + labelText(node)) &&
+      .find((node) => eligible(node) && /\b(?:cookies?|tracking|consent|consentement|traceurs?)\b/i.test(label(node) + ' ' + labelText(node)) &&
         !!node.querySelector('button,[role=button],input[type=button]'))
   }
 
   function rejectsCookies(element: Element, dialog: Element | undefined) {
     return !!dialog?.contains(element) && element instanceof HTMLButtonElement && !element.form &&
       !disabled(element) && eligible(element) &&
-      /^(?:reject all(?: cookies)?|decline all(?: cookies)?|necessary cookies only|only necessary cookies|use necessary cookies only|accept only necessary cookies|reject non-essential cookies|essential cookies only)$/i.test(label(element))
+      /^(?:reject all(?: cookies)?|decline all(?: cookies)?|necessary cookies only|only necessary cookies|use necessary cookies only|accept only necessary cookies|reject non-essential cookies|essential cookies only|tout refuser|refuser tout|refuser les cookies|refuser tous les cookies|cookies nécessaires uniquement|uniquement les cookies nécessaires|continuer sans accepter)$/i.test(label(element))
   }
 
-  function observe(agent: boolean) {
+  function structuredTypes(deadline: number) {
+    const allowed = new Set([
+      'JobPosting', 'Article', 'NewsArticle',
+      'BlogPosting', 'Product', 'Offer',
+      'Organization', 'WebPage', 'SearchResultsPage',
+      'FAQPage', 'Event', 'Recipe', 'SoftwareApplication',
+      'Course', 'LocalBusiness', 'Restaurant',
+      'ItemList', 'CollectionPage',
+    ])
+
+    const found = new Set<string>()
+    let remaining = 128
+
+    function visit(input: unknown, depth: number) {
+      if (
+        remaining-- <= 0 ||
+        depth > 4 ||
+        Date.now() >= deadline ||
+        !input ||
+        typeof input !== 'object'
+      ) return
+
+      if (Array.isArray(input)) {
+        for (const item of input.slice(0, 24)) {
+          visit(item, depth + 1)
+        }
+        return
+      }
+
+      const object = input as Record<string, unknown>
+      const types = Array.isArray(object['@type'])
+        ? object['@type'].slice(0, 8)
+        : [object['@type']]
+
+      for (const type of types) {
+        if (typeof type !== 'string') continue
+
+        const name = type
+          .replace('https://schema.org/', '')
+          .replace('http://schema.org/', '')
+
+        if (allowed.has(name)) found.add(name)
+      }
+
+      visit(object['@graph'], depth + 1)
+      visit(object.mainEntity, depth + 1)
+      visit(object.itemListElement, depth + 1)
+      visit(object.item, depth + 1)
+    }
+
+    const scripts = document.querySelectorAll(
+      'script[type="application/ld+json"]'
+    )
+
+    for (let index = 0;
+      index < Math.min(8, scripts.length);
+      index++
+    ) {
+      if (Date.now() >= deadline) break
+
+      const text = scripts[index].textContent ?? ''
+
+      if (!text || text.length > 65536) continue
+
+      try {
+        visit(JSON.parse(text), 0)
+      } catch {
+        // Ignore malformed page metadata.
+      }
+    }
+
+    return [...found].slice(0, 6)
+  }
+
+  function nearestScrollRegion(anchor: Element) {
+    let node = anchor.parentElement
+
+    for (
+      let depth = 0;
+      node && depth < 24;
+      depth++, node = node.parentElement
+    ) {
+      if (
+        node === document.body ||
+        node === document.documentElement ||
+        node === document.scrollingElement
+      ) break
+
+      if (!(node instanceof HTMLElement)) continue
+      if (!eligible(node)) continue
+
+      if (
+        node.matches(
+          'textarea,input,select,[contenteditable]'
+        )
+      ) continue
+
+      if (node.clientHeight < 16 || node.clientWidth < 16) {
+        continue
+      }
+
+      const style = getComputedStyle(node)
+
+      const vertical =
+        /^(auto|scroll|overlay)$/.test(style.overflowY) &&
+        node.scrollHeight - node.clientHeight > 2
+
+      const horizontal =
+        /^(auto|scroll|overlay)$/.test(style.overflowX) &&
+        node.scrollWidth - node.clientWidth > 2
+
+      if (vertical || horizontal) return node
+    }
+
+    return undefined
+  }
+
+  function scrollPosition(node: HTMLElement) {
+    return {
+      x: Math.round(node.scrollLeft),
+      y: Math.round(node.scrollTop),
+      maxX: Math.max(
+        0, node.scrollWidth - node.clientWidth
+      ),
+      maxY: Math.max(
+        0, node.scrollHeight - node.clientHeight
+      ),
+    }
+  }
+
+  function describeScrollRegions(
+    controls: { ref: string }[],
+    deadline: number,
+  ) {
+    const seen = new Set<Element>()
+
+    const regions: {
+      anchorRef: string
+      x: number
+      y: number
+      maxX: number
+      maxY: number
+    }[] = []
+
+    for (const control of controls.slice(0, 40)) {
+      if (
+        regions.length >= 4 ||
+        Date.now() >= deadline
+      ) break
+
+      const id = Number(
+        control.ref.slice(prefix.length + 1)
+      )
+
+      const entry = entries.get(id)
+      const anchor = entry?.element.deref()
+
+      if (!anchor || !eligible(anchor)) continue
+
+      const region = nearestScrollRegion(anchor)
+
+      if (!region || seen.has(region)) continue
+
+      seen.add(region)
+
+      regions.push({
+        anchorRef: control.ref,
+        ...scrollPosition(region),
+      })
+    }
+
+    return regions
+  }
+
+  function observe(
+    agent: boolean,
+    focus = '',
+    deadline = Date.now() + 1500,
+  ) {
     const intervention = [...document.querySelectorAll('iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="challenges.cloudflare"],[data-sitekey]')]
       .slice(0, 20).some(eligible) ? 'captcha' :
       [...document.querySelectorAll('form input[type=password],input[autocomplete=one-time-code]')]
@@ -157,50 +335,351 @@ export function createPageWorld(prefix: string) {
     const root = document.body ?? document.documentElement
     let truncated = false
     let optionBudget = 60
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+
+    // Prefer a real main landmark. An article is used
+    // only when there is a single visible article.
+    const mains = Array.from(
+      root.querySelectorAll('main,[role=main]')
+    ).slice(0, 20)
+
+    const articles = Array.from(
+      root.querySelectorAll('article')
+    ).slice(0, 2)
+
+    const main = mains.find(eligible) ??
+      (articles.length === 1 && eligible(articles[0])
+        ? articles[0] : undefined)
+
+    const normalized = (value: string) =>
+      value.normalize('NFKD')
+        .replace(/\p{M}/gu, '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim()
+
+    const phrase = normalized(focus.slice(0, 160))
+    const terms = [...new Set(
+      phrase.split(/\s+/).filter(word => word.length > 1)
+    )].slice(0, 12)
+
+    const candidates: {
+      node: Element
+      score: number
+      order: number
+    }[] = []
+
+    const walker = document.createTreeWalker(
+      root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT
+    )
+
     let text = ''
+    let mainText = ''
     let scanned = 0
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (++scanned > 6000) { truncated = true; break }
-      if (node instanceof Element && node.matches(selector) && eligible(node)) {
-        if (elements.length === 40) { truncated = true; continue }
-        let options: string[] | undefined
-        if (node instanceof HTMLSelectElement) {
-          const count = Math.min(12, optionBudget, node.options.length)
-          options = Array.from({ length: count }, (_, index) => tidy(node.options[index].label, 120))
-          optionBudget -= count
-          if (count < node.options.length) truncated = true
-        }
-        elements.push({ ref: reference(node), role: role(node), label: label(node), disabled: disabled(node),
-          options, interaction: interaction(node),
-          destination: agent && node instanceof HTMLAnchorElement && interaction(node) === 'link' ? node.href.slice(0, 2048) : undefined,
-          preparationMatches: agent ? prepared.get(node)?.() : undefined })
+
+    const scanDeadline = Math.min(
+      deadline, Date.now() + 1200
+    )
+
+    for (
+      let node = walker.nextNode();
+      node;
+      node = walker.nextNode()
+    ) {
+      scanned++
+
+      if (
+        scanned > 12000 ||
+        (scanned % 64 === 0 &&
+          Date.now() >= scanDeadline)
+      ) {
+        truncated = true
+        break
       }
-      if (node.nodeType === Node.TEXT_NODE && text.length < 4000) {
+
+      if (
+        node instanceof Element &&
+        node.matches(selector) &&
+        eligible(node)
+      ) {
+        if (candidates.length >= 2000) {
+          truncated = true
+        } else {
+          const controlRole = role(node)
+          const controlLabel = normalized(label(node))
+          let score = 0
+
+          // Prefer meaningful controls over site chrome.
+          if (main?.contains(node)) score += 12
+
+          if (node.closest('nav,header,footer,[role=navigation]')) {
+            score -= 10
+          }
+
+          if (node.closest('form,[role=form]')) score += 8
+
+          if (
+            ['textbox', 'combobox', 'checkbox',
+             'radio', 'file'].includes(controlRole)
+          ) score += 5
+
+          if (controlRole === 'button') score += 3
+          if (prepared.has(node)) score += 20
+          if (disabled(node)) score -= 12
+          if (!controlLabel) score -= 8
+
+          if (cookie?.contains(node)) score += 30
+
+          if (
+            node.closest(
+              'dialog[open],[role=dialog],[aria-modal=true]'
+            )
+          ) score += 15
+
+          // Targeted discovery: literal label matching,
+          // never model-generated CSS or JavaScript.
+          if (phrase) {
+            if (controlLabel === phrase) score += 150
+            else if (controlLabel.includes(phrase)) score += 100
+
+            for (const term of terms) {
+              if (controlLabel.split(' ').includes(term)) {
+                score += 12
+              }
+            }
+          }
+
+          candidates.push({
+            node,
+            score,
+            order: scanned,
+          })
+        }
+      }
+
+      if (node.nodeType === Node.TEXT_NODE) {
         const parent = node.parentElement
-        if (!parent || parent.closest('script,style,noscript,template,textarea,input,[contenteditable],select') || !eligible(parent)) continue
-        const part = tidy(node.textContent ?? '', 4000 - text.length)
-        if (part) text += (text ? ' ' : '') + part
+
+        if (
+          !parent ||
+          parent.closest(
+            'script,style,noscript,template,textarea,input,[contenteditable],select'
+          ) ||
+          !eligible(parent)
+        ) continue
+
+        const part = tidy(node.textContent ?? '', 4000)
+        if (!part) continue
+
+        if (text.length < 4000) {
+          text += (text ? ' ' : '') +
+            part.slice(0, 4000 - text.length)
+        } else {
+          truncated = true
+        }
+
+        if (main?.contains(parent)) {
+          if (mainText.length < 4000) {
+            mainText += (mainText ? ' ' : '') +
+              part.slice(0, 4000 - mainText.length)
+          } else {
+            truncated = true
+          }
+        }
       }
     }
-    return { title: document.title.slice(0, 180), url: location.href.slice(0, 8192),
-      text: text.slice(0, 4000), elements, intervention, obstacle, position: { x: scrollX, y: scrollY }, truncated: truncated || text.length >= 4000 }
+
+    // Keep document order for simple pages.
+    // Rank crowded pages and focused observations.
+    if (phrase || ((agent || focus) && candidates.length > 40)) {
+      candidates.sort((a, b) =>
+        b.score - a.score || a.order - b.order
+      )
+    }
+
+    if (candidates.length > 40) truncated = true
+
+    for (const { node } of candidates.slice(0, 40)) {
+      let options: string[] | undefined
+
+      if (node instanceof HTMLSelectElement) {
+        const count = Math.min(
+          12, optionBudget, node.options.length
+        )
+
+        options = Array.from(
+          { length: count },
+          (_, index) => tidy(node.options[index].label, 120)
+        )
+
+        optionBudget -= count
+
+        if (count < node.options.length) {
+          truncated = true
+        }
+      }
+
+      const interactionType = interaction(node)
+
+      elements.push({
+        ref: reference(node),
+        role: role(node),
+        label: label(node),
+        disabled: disabled(node),
+        options,
+        interaction: interactionType,
+        destination:
+          agent &&
+          node instanceof HTMLAnchorElement &&
+          interactionType === 'link'
+            ? node.href.slice(0, 2048)
+            : undefined,
+        preparationMatches:
+          agent ? prepared.get(node)?.() : undefined,
+      })
+    }
+
+    // Preserve simple-page evidence. On long pages,
+    // prioritize the actual main content over navigation.
+    if (
+      agent &&
+      text.length >= 3200 &&
+      mainText.length >= 80
+    ) {
+      text = mainText
+      truncated = true
+    }
+
+    return {
+      schemaTypes: agent && focus && !obstacle
+        ? structuredTypes(
+          Math.min(deadline, Date.now() + 80)
+        )
+        : undefined,
+      title: document.title.slice(0, 180), url: location.href.slice(0, 8192),
+      text: text.slice(0, 4000), elements, intervention, obstacle, scrollRegions: agent && !obstacle
+          ? describeScrollRegions(
+            elements,
+            Math.min(deadline, Date.now() + 100)
+          )
+          : undefined,
+        position: { x: scrollX, y: scrollY }, truncated: truncated || text.length >= 4000 }
   }
 
   const fail = (code: string, message: string) => ({ ok: false, error: { code, message } })
   const ok = (value: unknown) => ({ ok: true, value })
 
-  function run(action: string, payload: { ref?: string; text?: string; label?: string; x?: number; y?: number; attachment?: {
+  function run(action: string, payload: {
+    nativeClick?: 'prepare' | 'verify';
+    nativeType?: 'prepare' | 'verify' | 'finish'; focus?: string; ref?: string; text?: string; label?: string; x?: number; y?: number; attachment?: {
     origin: string
     name: string
     base64: string
     size: number
   }; agent?: 'application_attachment' | 'application_prepare' | 'observe' | 'cookie_reject' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved' }, deadline: number) {
     if (Date.now() >= deadline) return fail('timeout', 'The browser operation timed out.')
-    if (action === 'observe') return ok(observe(payload.agent === 'observe'))
+    if (action === 'observe') {
+      return ok(observe(
+        payload.agent === 'observe',
+        payload.focus ?? '',
+        deadline,
+      ))
+    }
     if (action === 'scroll') {
-      window.scrollBy({ left: payload.x ?? 0, top: payload.y ?? 0, behavior: 'instant' })
-      return ok({ x: window.scrollX, y: window.scrollY })
+      const dx = payload.x ?? 0
+      const dy = payload.y ?? 0
+
+      if (
+        !Number.isInteger(dx) ||
+        !Number.isInteger(dy) ||
+        Math.abs(dx) > 4000 ||
+        Math.abs(dy) > 4000
+      ) {
+        return fail(
+          'invalid_arguments',
+          'Invalid scroll distance.'
+        )
+      }
+
+      if (payload.ref) {
+        if (!payload.ref.startsWith(`${prefix}:`)) {
+          return fail(
+            'stale_reference',
+            'The scroll anchor belongs to another page.'
+          )
+        }
+
+        const entry = entries.get(
+          Number(payload.ref.slice(prefix.length + 1))
+        )
+
+        const anchor = entry?.element.deref()
+
+        if (
+          !anchor ||
+          !eligible(anchor) ||
+          !anchor.matches(selector) ||
+          semantics(anchor) !== entry?.semantics
+        ) {
+          return fail(
+            'stale_reference',
+            'The scroll anchor changed. Observe again.'
+          )
+        }
+
+        const region = nearestScrollRegion(anchor)
+
+        if (!region) {
+          return fail(
+            'not_interactive',
+            'No scrollable ancestor exists for this control.'
+          )
+        }
+
+        const before = scrollPosition(region)
+
+        const style = getComputedStyle(region)
+
+        const horizontal =
+          /^(auto|scroll|overlay)$/.test(style.overflowX)
+
+        const vertical =
+          /^(auto|scroll|overlay)$/.test(style.overflowY)
+
+        region.scrollBy({
+          left: horizontal ? dx : 0,
+          top: vertical ? dy : 0,
+          behavior: 'instant',
+        })
+
+        const after = scrollPosition(region)
+
+        return ok({
+          x: after.x,
+          y: after.y,
+          moved:
+            before.x !== after.x ||
+            before.y !== after.y,
+          region: 'nested',
+        })
+      }
+
+      const beforeX = window.scrollX
+      const beforeY = window.scrollY
+
+      window.scrollBy({
+        left: dx,
+        top: dy,
+        behavior: 'instant',
+      })
+
+      return ok({
+        x: window.scrollX,
+        y: window.scrollY,
+        moved:
+          beforeX !== window.scrollX ||
+          beforeY !== window.scrollY,
+        region: 'document',
+      })
     }
     const ref = payload.ref ?? ''
     if (!ref.startsWith(`${prefix}:`)) return fail('stale_reference', 'Observe this tab again to get a current element reference.')
@@ -394,13 +873,59 @@ export function createPageWorld(prefix: string) {
       case 'click': {
         if (!(element instanceof HTMLElement) || element.matches('input[type=file]')) break
         // Check the exact node after scrolling and avoid clicking through overlays.
-        element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+        if (payload.nativeClick !== 'verify') {
+          element.scrollIntoView({
+            block: 'center',
+            inline: 'nearest',
+            behavior: 'instant',
+          })
+        }
         if (!stillCurrent()) return fail('stale_reference', 'The referenced element changed while scrolling.')
         const box = element.getBoundingClientRect()
         const left = Math.max(0, box.left), top = Math.max(0, box.top)
         const right = Math.min(innerWidth, box.right), bottom = Math.min(innerHeight, box.bottom)
         const hit = right > left && bottom > top ? document.elementFromPoint((left + right) / 2, (top + bottom) / 2) : null
         if (!hit || !element.contains(hit)) return fail('not_interactive', 'The referenced element is covered or outside the viewport.')
+        if (payload.nativeClick) {
+          if (!eligible(element) || disabled(element)) {
+            return fail(
+              'not_interactive',
+              'The target became hidden or disabled.'
+            )
+          }
+
+          const x = payload.nativeClick === 'verify'
+            ? payload.x : (left + right) / 2
+
+          const y = payload.nativeClick === 'verify'
+            ? payload.y : (top + bottom) / 2
+
+          if (
+            typeof x !== 'number' ||
+            typeof y !== 'number' ||
+            !Number.isFinite(x) ||
+            !Number.isFinite(y) ||
+            x < left || x >= right ||
+            y < top || y >= bottom
+          ) {
+            return fail(
+              'stale_reference',
+              'The target moved before native input.'
+            )
+          }
+
+          const currentHit = document.elementFromPoint(x, y)
+
+          if (!currentHit || !element.contains(currentHit)) {
+            return fail(
+              'not_interactive',
+              'The native click target is covered.'
+            )
+          }
+
+          return ok({ ref, x, y })
+        }
+
         if (payload.agent === 'link' && element instanceof HTMLAnchorElement) {
           location.assign(element.href)
         } else element.click()
@@ -408,6 +933,129 @@ export function createPageWorld(prefix: string) {
       }
       case 'type': {
         const text = payload.text ?? ''
+
+        const supportsNativeText =
+          element instanceof HTMLTextAreaElement ||
+          (
+            element instanceof HTMLInputElement &&
+            ['text', 'search', 'url'].includes(element.type)
+          )
+
+        if (
+          payload.nativeType &&
+          payload.agent === 'prepare' &&
+          supportsNativeText
+        ) {
+          if (element.readOnly || disabled(element)) {
+            return fail(
+              'not_interactive',
+              'The field is read-only or disabled.'
+            )
+          }
+
+          if (payload.nativeType === 'finish') {
+            if (!stillCurrent() || element.value !== text) {
+              return fail(
+                'not_interactive',
+                'Native input was not retained. Observe the page again.'
+              )
+            }
+
+            // Chromium generated the input event.
+            // Retain the existing change notification
+            // for compatibility with ordinary forms.
+            element.dispatchEvent(new Event('change', {
+              bubbles: true,
+            }))
+
+            if (!stillCurrent() || element.value !== text) {
+              return fail(
+                'not_interactive',
+                'The field changed during verification.'
+              )
+            }
+
+            return preparedResult(
+              true,
+              () => element.value === text,
+            )
+          }
+
+          if (payload.nativeType === 'prepare') {
+            if (element.value === text) {
+              return preparedResult(
+                false,
+                () => element.value === text,
+              )
+            }
+
+            if (
+              element.maxLength >= 0 &&
+              text.length > element.maxLength
+            ) {
+              return fail(
+                'invalid_arguments',
+                'The requested text exceeds the field limit.'
+              )
+            }
+
+            element.scrollIntoView({
+              block: 'center',
+              inline: 'nearest',
+              behavior: 'instant',
+            })
+
+            if (!stillCurrent() || !eligible(element)) {
+              return fail(
+                'stale_reference',
+                'The field changed while scrolling.'
+              )
+            }
+
+            element.focus({ preventScroll: true })
+
+            if (
+              !stillCurrent() ||
+              document.activeElement !== element ||
+              disabled(element) ||
+              element.readOnly
+            ) {
+              return fail(
+                'not_interactive',
+                'The website redirected focus or changed the field.'
+              )
+            }
+
+            element.setSelectionRange(
+              0,
+              element.value.length,
+            )
+
+            prepared.delete(element)
+          }
+
+          if (
+            !stillCurrent() ||
+            !eligible(element) ||
+            document.activeElement !== element ||
+            disabled(element) ||
+            element.readOnly ||
+            element.selectionStart !== 0 ||
+            element.selectionEnd !== element.value.length
+          ) {
+            return fail(
+              'stale_reference',
+              'The field or text selection changed.'
+            )
+          }
+
+          // Internal response only. Do not expose
+          // the existing private field value.
+          return ok({ ref, nativeText: true })
+        }
+
+        // Unsupported control types retain the original
+        // preparation implementation.
         if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
           if (element.readOnly) return fail('not_interactive', 'The input is read-only.')
           if (element instanceof HTMLInputElement && !['text', 'search', 'email', 'tel', 'url', 'number'].includes(element.type)) break

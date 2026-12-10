@@ -2,6 +2,12 @@ import { randomUUID } from 'node:crypto'
 import type { BrowserKey, BrowserResult } from '../../shared/browser'
 import { BrowserFault } from './errors'
 import { createPageWorld } from './page-world'
+import {
+  dispatchNativeClick,
+  readClickPoint,
+} from './native-click'
+import { readAccessibility } from './accessibility'
+import type { Observation } from '../../shared/browser'
 import type { Tab } from './tabs'
 
 export type PagePolicy = 'application_attachment' | 'application_prepare' | 'observe' | 'cookie_reject' | 'prepare' | 'toggle' | 'link' | 'fixture' | 'approved'
@@ -29,7 +35,7 @@ function debuggerFor(tab: Tab) {
 }
 
 export async function pageAction<T>(tab: Tab, action: string,
-  payload: { tabId?: string; ref?: string; text?: string; label?: string; x?: number; y?: number; attachment?: {
+  payload: { tabId?: string; focus?: string; ref?: string; text?: string; label?: string; x?: number; y?: number; attachment?: {
     origin: string
     name: string
     base64: string
@@ -67,12 +73,45 @@ export async function pageAction<T>(tab: Tab, action: string,
   }
 
   assertCurrent()
+  const useNativeClick =
+    action === 'click' &&
+    (
+      payload.agent === 'approved' ||
+      payload.agent === 'toggle' ||
+      payload.agent === 'cookie_reject' ||
+      payload.agent === 'fixture'
+    )
+
+  const useNativeType =
+    action === 'type' &&
+    payload.agent === 'prepare' &&
+    typeof payload.text === 'string' &&
+    payload.text.length > 0 &&
+    !/[\r\n]/.test(payload.text)
+
+  if (useNativeType && !tab.view.getVisible()) {
+    throw new BrowserFault(
+      'page_unavailable',
+      'Show the agent tab before sending native text.',
+    )
+  }
+
+  const runtimePayload = useNativeClick
+    ? { ...payload, nativeClick: 'prepare' }
+    : useNativeType
+      ? { ...payload, nativeType: 'prepare' }
+      : payload
+
   let reply
   try {
     reply = await debuggerAPI.sendCommand('Runtime.callFunctionOn', {
       objectId: world.objectId,
       functionDeclaration: 'function(action, payload, deadline) { return this.run(action, payload, deadline); }',
-      arguments: [{ value: action }, { value: payload }, { value: deadline }],
+      arguments: [
+        { value: action },
+        { value: runtimePayload },
+        { value: deadline },
+      ],
       returnByValue: true,
     })
   } catch (error) {
@@ -88,6 +127,241 @@ export async function pageAction<T>(tab: Tab, action: string,
   }
   if (action === 'observe') assertCurrent()
   if (!result.ok) throw new BrowserFault(result.error.code, result.error.message)
+
+  if (
+    useNativeType &&
+    (result.value as {
+      nativeText?: boolean
+    } | undefined)?.nativeText === true
+  ) {
+    const objectId = world.objectId
+
+    const assertReady = () => {
+      assertCurrent()
+      requirePage(tab)
+
+      if (
+        Date.now() >= deadline ||
+        !tab.view.getVisible()
+      ) {
+        throw new BrowserFault(
+          'page_unavailable',
+          'The visible document changed during text input.',
+        )
+      }
+    }
+
+    async function stage(
+      nativeType: 'verify' | 'finish',
+    ): Promise<T> {
+      assertReady()
+
+      const reply = await debuggerAPI.sendCommand(
+        'Runtime.callFunctionOn',
+        {
+          objectId,
+          functionDeclaration:
+            'function(action, payload, deadline) { return this.run(action, payload, deadline); }',
+          arguments: [
+            { value: 'type' },
+            { value: { ...payload, nativeType } },
+            { value: deadline },
+          ],
+          returnByValue: true,
+        },
+      )
+
+      assertReady()
+
+      const checked = reply.result?.value as
+        BrowserResult<T> | undefined
+
+      if (!checked) {
+        throw new BrowserFault(
+          'page_unavailable',
+          'Could not verify the native input target.',
+        )
+      }
+
+      if (!checked.ok) {
+        throw new BrowserFault(
+          checked.error.code,
+          checked.error.message,
+        )
+      }
+
+      return checked.value
+    }
+
+    assertReady()
+    tab.contents.focus()
+
+    await debuggerAPI.sendCommand('Page.bringToFront')
+
+    assertReady()
+
+    try {
+      await debuggerAPI.sendCommand(
+        'Emulation.setFocusEmulationEnabled',
+        { enabled: true },
+      )
+
+      const verified = await stage('verify')
+
+      if (
+        (verified as {
+          nativeText?: boolean
+        } | undefined)?.nativeText !== true
+      ) {
+        throw new BrowserFault(
+          'stale_reference',
+          'The target no longer accepts native text.',
+        )
+      }
+
+      assertReady()
+
+      // One Chromium input operation for the complete
+      // string. No clipboard access or per-character loop.
+      await debuggerAPI.sendCommand(
+        'Input.insertText',
+        { text: payload.text! },
+      )
+
+      // Return the existing verified form receipt.
+      // Never replay an uncertain insertion.
+      return await stage('finish')
+
+    } finally {
+      if (!tab.contents.isDestroyed()) {
+        await debuggerAPI.sendCommand(
+          'Emulation.setFocusEmulationEnabled',
+          { enabled: false },
+        ).catch(() => {})
+      }
+    }
+  }
+
+  if (useNativeClick) {
+    const point = readClickPoint(result.value)
+    const objectId = world.objectId
+
+    const assertReady = () => {
+      assertCurrent()
+      requirePage(tab)
+
+      if (
+        Date.now() >= deadline ||
+        !tab.view.getVisible()
+      ) {
+        throw new BrowserFault(
+          'page_unavailable',
+          'The native click requires a current visible page.',
+        )
+      }
+    }
+
+    await dispatchNativeClick(
+      point,
+
+      event => debuggerAPI.sendCommand(
+        'Input.dispatchMouseEvent',
+        event,
+      ),
+
+      assertReady,
+
+      async () => {
+        const checked = await debuggerAPI.sendCommand(
+          'Runtime.callFunctionOn',
+          {
+            objectId,
+            functionDeclaration:
+              'function(action, payload, deadline) { return this.run(action, payload, deadline); }',
+            arguments: [
+              { value: 'click' },
+              { value: {
+                ...payload,
+                ...point,
+                nativeClick: 'verify',
+              } },
+              { value: deadline },
+            ],
+            returnByValue: true,
+          },
+        )
+
+        assertReady()
+
+        const verification = checked.result?.value as
+          BrowserResult<unknown> | undefined
+
+        if (!verification) {
+          throw new BrowserFault(
+            'page_unavailable',
+            'Could not revalidate the native click target.',
+          )
+        }
+
+        if (!verification.ok) {
+          throw new BrowserFault(
+            verification.error.code,
+            verification.error.message,
+          )
+        }
+
+        const confirmed = readClickPoint(
+          verification.value,
+        )
+
+        if (
+          confirmed.x !== point.x ||
+          confirmed.y !== point.y
+        ) {
+          throw new BrowserFault(
+            'stale_reference',
+            'The click position changed.',
+          )
+        }
+      },
+
+      () => !tab.contents.isDestroyed() &&
+        tab.revision === revision &&
+        tab.view.getVisible(),
+    )
+
+    signal.throwIfAborted()
+
+    // Preserve the existing browser.click result contract.
+    return { ref: payload.ref } as T
+  }
+
+  if (
+    action === 'observe' &&
+    payload.agent === 'observe' &&
+    payload.focus
+  ) {
+    const observation = result.value as Observation
+
+    if (!observation.intervention && !observation.obstacle) {
+      const accessibility = await readAccessibility(
+        () => debuggerAPI.sendCommand(
+          'Accessibility.getFullAXTree',
+          { depth: 8 },
+        ),
+        payload.focus,
+        signal,
+        deadline,
+      )
+
+      assertCurrent()
+
+      if (accessibility) {
+        observation.accessibility = accessibility
+      }
+    }
+  }
+
   return result.value
 }
 

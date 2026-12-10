@@ -54,9 +54,210 @@ export async function startFixture(port = 0) {
           <div role="dialog" aria-modal="true" id="cookie-dialog">
             <h2>Cookie preferences</h2><p>We use cookies.</p>
             <button onclick="document.body.textContent='Unexpected acceptance'">Accept all</button>
-            <button onclick="this.parentElement.remove()">Reject all</button>
+            <button onclick="if(event.isTrusted) this.parentElement.remove()">Reject all</button>
           </div><p>The public bulletin was published on 4 April.</p>`)
         break
+      case '/perception':
+        response.end(`<!doctype html>
+          <html lang="fr">
+          <title>Orbit Perception Test</title>
+          <header>
+            <nav>
+              ${Array.from({ length: 60 }, (_, i) =>
+                `<a href="/next">Navigation ${i}</a>`
+              ).join(' ')}
+            </nav>
+            <p>${'Unrelated navigation information '.repeat(160)}</p>
+          </header>
+          <main>
+            <h1>Research opportunity</h1>
+            <p>The verified opportunity requires Python and machine learning skills.</p>
+            ${Array.from({ length: 60 }, (_, i) =>
+              `<p><a href="/next">Resource ${i}</a></p>`
+            ).join('')}
+            <a href="/next">Voir les opportunités disponibles</a>
+            <input type="text" value="orbit-private-test-value">
+            <button style="display:none">Hidden control</button>
+          </main>
+          <div role="dialog" aria-modal="true" id="cookie-consent">
+            <p>Nous utilisons des cookies.</p>
+            <button onclick="document.body.textContent='Unexpected acceptance'">Tout accepter</button>
+            <button onclick="this.parentElement.remove()">Tout refuser</button>
+          </div>
+          </html>`)
+        break
+      case '/semantic':
+        response.end(`<!doctype html>
+          <title>Orbit Semantic Fixture</title>
+          <script type="application/ld+json">
+          {
+            "@context": "https://schema.org",
+            "@graph": [
+              {
+                "@type": "JobPosting",
+                "description": "orbit-metadata-private-sentinel"
+              },
+              {"@type": "Organization"},
+              {"@type": "UnknownCustomType"}
+            ]
+          }
+          </script>
+          <header><nav>Navigation</nav></header>
+          <main>
+            <h1>Semantic fixture heading</h1>
+            <button aria-label="Review opportunity">
+              Review
+            </button>
+            <label>Example field
+              <input value="orbit-ax-private-sentinel">
+            </label>
+            <button style="display:none">
+              Hidden opportunity
+            </button>
+          </main>
+        `)
+        break
+      case '/native-input':
+        response.end(`<!doctype html>
+          <title>Native Input Fixture</title>
+          <main style="padding:20px">
+            <h1>Native input verification</h1>
+            <div style="position:relative;width:240px;height:60px">
+              <button id="native-target"
+                style="width:220px;height:50px"
+                onclick="document.getElementById('native-result').textContent = event.isTrusted ? 'Trusted click verified' : 'Synthetic click detected'">
+                Native target
+              </button>
+              <div id="cover" style="position:absolute;inset:0;background:#ccc"></div>
+            </div>
+
+            <button onclick="document.getElementById('cover').remove()">
+              Remove cover
+            </button>
+
+            <div style="margin-top:100px">
+              <button
+                onmouseenter="this.textContent='Changed hover target'"
+                onclick="document.getElementById('native-result').textContent='Unexpected hover click'">
+                Hover sensitive
+              </button>
+            </div>
+
+            <p id="native-result">Waiting for native click</p>
+          </main>
+        `)
+        break
+
+      case '/native-text':
+        response.end(`<!doctype html>
+          <meta charset="utf-8">
+          <title>Native Text Fixture</title>
+          <main>
+            <h1>Native text verification</h1>
+
+            <label>Search phrase
+              <input id="native-text" type="search"
+                value="Previous text">
+            </label>
+
+            <label>Redirect focus
+              <input id="redirect" type="text"
+                onfocus="document.getElementById('other').focus()">
+            </label>
+
+            <label>Other field
+              <input id="other" type="text">
+            </label>
+
+            <label>Read only field
+              <input readonly value="Fixed">
+            </label>
+
+            <label>Short field
+              <input maxlength="3">
+            </label>
+
+            <p id="input-status">Waiting for text</p>
+            <p id="other-status">Other field untouched</p>
+
+            <script>
+              let trustedCount = 0
+
+              document.getElementById('native-text')
+                .addEventListener('input', event => {
+                  const status =
+                    document.getElementById('input-status')
+
+                  if (!event.isTrusted) {
+                    status.textContent =
+                      'Synthetic text input detected'
+                    return
+                  }
+
+                  trustedCount++
+
+                  status.textContent =
+                    'Trusted text events: ' + trustedCount +
+                    ' / Value: ' + event.target.value
+                })
+
+              document.getElementById('other')
+                .addEventListener('input', () => {
+                  document.getElementById(
+                    'other-status'
+                  ).textContent = 'Unexpected field modified'
+                })
+            </script>
+          </main>
+        `)
+        break
+
+      case '/nested-scroll':
+        response.end(`<!doctype html>
+          <meta charset="utf-8">
+          <title>Nested Scroll Fixture</title>
+
+          <main>
+            <h1>Dynamic results</h1>
+
+            <div id="results"
+              style="height:200px;width:340px;overflow:auto;border:1px solid">
+
+              <button id="result-anchor">
+                Result anchor
+              </button>
+
+              <div style="height:1100px"></div>
+
+              <div id="dynamic-results"></div>
+            </div>
+
+            <button id="outside">
+              Outside control
+            </button>
+
+            <div style="height:1800px"></div>
+          </main>
+
+          <script>
+            const panel = document.getElementById('results')
+            let loaded = false
+
+            panel.addEventListener('scroll', () => {
+              if (panel.scrollTop >= 120 && !loaded) {
+                loaded = true
+
+                const result = document.createElement('button')
+                result.textContent = 'Newly loaded opportunity'
+
+                document.getElementById('dynamic-results')
+                  .appendChild(result)
+              }
+            })
+          </script>
+        `)
+        break
+
       case '/next':
         response.end('<!doctype html><title>Fixture Next</title><h1>Fixture Next</h1><a href="/">Return to fixture</a>')
         break

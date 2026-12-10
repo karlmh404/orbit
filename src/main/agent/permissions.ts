@@ -57,6 +57,18 @@ export function authorize(input: {
   local: boolean
 }): Authorization {
   const { tool, args, risk, element, objective } = input
+
+  if (
+    tool === 'browser.scroll' &&
+    args.ref !== undefined &&
+    (!element || element.ref !== args.ref)
+  ) {
+    return {
+      kind: 'deny',
+      risk,
+      message: 'Use a scroll anchor from the latest observation.',
+    }
+  }
   if (tool === 'browser.screenshot' || tool === 'browser.press_key') {
     return { kind: 'pause', risk: 'sensitive', message: 'This action needs manual browser interaction. Pause, perform it yourself, and resume.' }
   }

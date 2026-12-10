@@ -1,3 +1,4 @@
+import { recipeDecisionSchema } from './skills/recipes'
 import { z } from 'zod'
 import { defaultBudgets } from '../../shared/agent'
 
@@ -29,7 +30,51 @@ const batchReviewSchema = z.strictObject({
   })).max(4),
 })
 
+const workflowRef = z.string().max(110)
+  .regex(/^[a-f0-9-]+:\d+:[a-f0-9-]+:\d+$/)
+
+const workflowStep = z.discriminatedUnion('operation', [
+  z.strictObject({
+    operation: z.literal('type'),
+    ref: workflowRef,
+    text: z.string().min(1).max(300),
+  }),
+  z.strictObject({
+    operation: z.literal('select'),
+    ref: workflowRef,
+    label: z.string().min(1).max(240),
+  }),
+])
+
+const browseStep = z.discriminatedUnion('operation', [
+  z.strictObject({
+    operation: z.literal('inspect'),
+    focus: z.string().trim().min(1).max(160),
+  }),
+  z.strictObject({
+    operation: z.literal('follow'),
+    label: z.string().trim().min(1).max(120),
+  }),
+  z.strictObject({
+    operation: z.literal('scroll'),
+    y: z.number().int().min(-1500).max(1500)
+      .refine(value => value !== 0),
+    anchor: z.string().trim().min(1).max(120).optional(),
+  }),
+])
+
 export const decisionSchema = z.discriminatedUnion('kind', [
+  recipeDecisionSchema,
+  z.strictObject({
+    kind: z.literal('browse_batch'),
+    observation: z.number().int().min(1),
+    steps: z.array(browseStep).min(2).max(5),
+  }),
+  z.strictObject({
+    kind: z.literal('workflow'),
+    observation: z.number().int().min(1),
+    steps: z.array(workflowStep).min(2).max(5),
+  }),
   z.strictObject({ kind: z.literal('plan'), research: z.boolean().optional(), steps: z.array(text(180)).min(1).max(8), criteria: z.array(text(180)).min(1).max(5) }),
   z.strictObject({ kind: z.literal('replan'), steps: z.array(text(180)).min(1).max(8) }),
   z.strictObject({ kind: z.literal('action'), tool: text(80), args: z.record(z.string(), z.unknown()) }),
