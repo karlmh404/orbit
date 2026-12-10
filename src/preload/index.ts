@@ -11,6 +11,24 @@ function subscribe<T>(channel: string, listener: (value: T) => void) {
 }
 
 const api: OrbitAPI = {
+  gemini: {
+    state: () => ipcRenderer.invoke('gemini:state'),
+    connect: key => ipcRenderer.invoke('gemini:connect', key),
+    refresh: () => ipcRenderer.invoke('gemini:refresh'),
+    disconnect: () => ipcRenderer.invoke('gemini:disconnect'),
+  },
+  openrouter: {
+    state: () => ipcRenderer.invoke('openrouter:state'),
+    connect: key => ipcRenderer.invoke('openrouter:connect', key),
+    refresh: () => ipcRenderer.invoke('openrouter:refresh'),
+    disconnect: () => ipcRenderer.invoke('openrouter:disconnect'),
+  },
+  groq: {
+    state: () => ipcRenderer.invoke('groq:state'),
+    connect: key => ipcRenderer.invoke('groq:connect', key),
+    refresh: () => ipcRenderer.invoke('groq:refresh'),
+    disconnect: () => ipcRenderer.invoke('groq:disconnect'),
+  },
   scheduler: {
     runNow: id =>
       ipcRenderer.invoke('scheduler:run-now', id),

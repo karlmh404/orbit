@@ -569,3 +569,48 @@ textarea { min-width: 0; flex: 1; min-height: 49px; max-height: 135px; padding: 
 .campaign-lead .memory-actions {
   flex-wrap: wrap;
 }
+
+
+/* V2 provider settings */
+.provider-card {
+  display: grid;
+  gap: 14px;
+}
+.provider-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.provider-form {
+  display: grid;
+  gap: 10px;
+}
+.provider-form label {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+.provider-form input {
+  width: 100%;
+  box-sizing: border-box;
+  background: #ffffff06;
+  color: inherit;
+  border: 1px solid #ffffff20;
+  border-radius: 7px;
+  padding: 12px;
+}
+.provider-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.provider-models span {
+  border: 1px solid #ffffff20;
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+.provider-card small {
+  opacity: .7;
+  line-height: 1.5;
+}

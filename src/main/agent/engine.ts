@@ -1000,6 +1000,12 @@ export function createAgent(deps: Dependencies) {
       options?: { scheduledResearch: true },
     ): AgentReply {
       if (disposed || (current && !terminalRun(current.run.status))) return refuse('Stop or finish the existing task before starting another.')
+      if (
+        /^(groq|gemini|openrouter):/.test(input.model) &&
+        /^\s*\[memory(?::|\])/i.test(input.objective)
+      ) {
+        return refuse('External API providers currently support public tasks only. Choose ChatGPT for personal memory.')
+      }
       let formTask: NativeFormTask | undefined
 
       try {

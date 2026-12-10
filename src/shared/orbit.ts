@@ -42,7 +42,12 @@ export type ChatResult =
   | { kind: 'stopped' }
   | { kind: 'failed'; issue: Issue }
 
+import type { GroqAPI } from './providers'
+
 export interface OrbitAPI {
+  groq: GroqAPI
+  gemini: GroqAPI
+  openrouter: GroqAPI
   browser: BrowserAPI
   agent: AgentAPI
   memory: MemoryAPI

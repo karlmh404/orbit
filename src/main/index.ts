@@ -12,6 +12,9 @@ import { CHATGPT_USAGE_URL, createChatGPT } from '@siwc/local'
 import { createAccount } from './account'
 import { credentialEncryption } from './credentials'
 import { chatGPTProvider } from './model-provider'
+import { createGroqAccount } from './providers/groq-account'
+import { createCompatibleProvider } from './providers/compatible'
+import { createIntelligenceRouter, isGroqModel } from './providers/groq'
 import { chatRequest, requestId } from './requests'
 import { registerBrowserIpc } from './browser/ipc'
 import { bindShortcuts } from './browser/tabs'
@@ -75,6 +78,42 @@ async function start() {
     if (!contents.isDestroyed() && contents.getURL() === trustedURL) contents.send(channel, value)
   }
   const provider = chatGPTProvider(client)
+  const groq = createGroqAccount(
+    app.getPath('userData'), encryption,
+  )
+  const groqReady = groq.initialize()
+
+  const gemini = createGroqAccount(
+    app.getPath('userData'), encryption, {
+      id: 'gemini',
+      label: 'Gemini',
+      createProvider: (key, fetcher) =>
+        createCompatibleProvider('gemini', key, fetcher),
+    },
+  )
+
+  const openrouter = createGroqAccount(
+    app.getPath('userData'), encryption, {
+      id: 'openrouter',
+      label: 'OpenRouter',
+      createProvider: (key, fetcher) =>
+        createCompatibleProvider('openrouter', key, fetcher),
+    },
+  )
+
+  const externalAccounts = { gemini, openrouter }
+
+  const externalReady = Promise.all([
+    gemini.initialize(),
+    openrouter.initialize(),
+  ])
+  const agentProvider = createIntelligenceRouter(
+    provider, {
+      groq: groq.provider,
+      gemini: gemini.provider,
+      openrouter: openrouter.provider,
+    },
+  )
   const account = createAccount(client, provider, encryption.isAvailable,
     (state) => send('orbit:account', state))
 
@@ -85,6 +124,47 @@ async function start() {
       return run(value)
     })
   }
+  for (const [id, service] of Object.entries(externalAccounts)) {
+    handle(`${id}:state`, async () => {
+      await externalReady
+      return service.snapshot()
+    })
+    handle(`${id}:connect`, async value => {
+      await externalReady
+      if (agent.busy()) return service.snapshot()
+      return service.connect(value)
+    })
+    handle(`${id}:refresh`, async () => {
+      await externalReady
+      if (agent.busy()) return service.snapshot()
+      return service.refresh()
+    })
+    handle(`${id}:disconnect`, async () => {
+      await externalReady
+      if (agent.busy()) return service.snapshot()
+      return service.disconnect()
+    })
+  }
+
+  handle('groq:state', async () => {
+    await groqReady
+    return groq.snapshot()
+  })
+  handle('groq:connect', async value => {
+    await groqReady
+    if (agent.busy()) return groq.snapshot()
+    return groq.connect(value)
+  })
+  handle('groq:refresh', async () => {
+    await groqReady
+    if (agent.busy()) return groq.snapshot()
+    return groq.refresh()
+  })
+  handle('groq:disconnect', async () => {
+    await groqReady
+    if (agent.busy()) return groq.snapshot()
+    return groq.disconnect()
+  })
   handle('orbit:state', account.snapshot)
   handle('orbit:sign-in', () => { if (!agent.busy()) return account.signIn() })
   handle('orbit:cancel-sign-in', account.cancelSignIn)
@@ -115,11 +195,21 @@ async function start() {
   const agent = createAgent({
     memoryContext: objective =>
       retrieveTaskMemory(app.getPath('userData'), objective),
-    provider,
+    provider: agentProvider,
     environment: (scope) => createAgentEnvironment(browser, scope),
     store: appHistory(app.getPath('userData')),
     available(model) {
       const session = account.snapshot()
+      for (const [id, service] of Object.entries(externalAccounts)) {
+        if (model.startsWith(`${id}:`)) {
+          return !account.chatBusy() &&
+            !session.busy && service.available(model)
+        }
+      }
+      if (isGroqModel(model)) {
+        return !account.chatBusy() &&
+          !session.busy && groq.available(model)
+      }
       return session.sharing && !session.busy && !account.chatBusy() &&
         session.models.some(({ slug }) => slug === model)
     },

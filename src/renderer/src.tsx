@@ -5,6 +5,8 @@ import { ChatGPTUsageIndicator, ContinueWithChatGPTButton } from '@siwc/react'
 import '@siwc/react/styles.css'
 import './styles.css'
 import { Workspace } from './components/workspace'
+import { ProviderSettings } from './components/providers'
+import type { GroqState } from '../shared/providers'
 import type { Section } from './components/workspace'
 import { AgentHistoryPanel, AgentPanel, useAgent } from './components/agent'
 import { terminalRun } from '../shared/agent'
@@ -33,6 +35,35 @@ function App() {
   const [section, selectSection] = useState<Section>('workspace')
   const [account, setAccount] = useState<AccountState>()
   const [model, setModel] = useState('')
+  const [agentModel, setAgentModel] = useState('')
+  const [groq, setGroq] = useState<GroqState>()
+  const [gemini, setGemini] = useState<GroqState>()
+  const [openrouter, setOpenrouter] = useState<GroqState>()
+
+  useEffect(() => {
+    void api.groq.state().then(setGroq).catch(() => {})
+    void api.gemini.state().then(setGemini).catch(() => {})
+    void api.openrouter.state().then(setOpenrouter).catch(() => {})
+  }, [])
+
+  const agentAccount = account ? {
+    ...account,
+    sharing: account.sharing ||
+      !!groq?.models.length ||
+      !!gemini?.models.length ||
+      !!openrouter?.models.length,
+    models: [
+      ...(groq?.models ?? []),
+      ...(gemini?.models ?? []),
+      ...(openrouter?.models ?? []),
+      ...account.models,
+    ],
+  } : undefined
+
+  const selectedAgentModel =
+    agentAccount?.models.find(
+      item => item.slug === agentModel
+    )?.slug ?? agentAccount?.models[0]?.slug ?? ''
   const [draft, setDraft] = useState('')
   const [turns, setTurns] = useState<Turn[]>([])
   const [running, setRunning] = useState(false)
@@ -171,8 +202,8 @@ function App() {
         {mode === 'chat' && <IconButton label="New chat" disabled={!turns.length || running}
           onClick={() => { setTurns([]); setDraft(''); setNotice(undefined) }}><Plus size={18} /></IconButton>}
       </header>
-      {mode === 'agent' ? <AgentPanel api={api.agent} task={task} account={account} model={selectedModel}
-        selectModel={setModel} chatRunning={running} settings={() => selectSection('settings')} /> :
+      {mode === 'agent' ? <AgentPanel api={api.agent} task={task} account={agentAccount} model={selectedAgentModel}
+        selectModel={setAgentModel} chatRunning={running} settings={() => selectSection('settings')} /> :
         ready ? <><div className="chat-header">
         <div className="model-controls">
           <label htmlFor="model">Model</label>
@@ -226,7 +257,17 @@ function App() {
       </div>}
     </section>
   return <Workspace api={api} account={account} section={section} selectSection={selectSection}
-    settings={accountSettings} chat={conversation} taskId={taskActive ? task.id : undefined}
+    settings={<>
+      {accountSettings}
+      <ProviderSettings api={api.groq} state={groq}
+        update={setGroq} locked={running || taskLocked} />
+      <ProviderSettings api={api.gemini} state={gemini}
+        label="Google Gemini" placeholder="AQ... or AIza..."
+        update={setGemini} locked={running || taskLocked} />
+      <ProviderSettings api={api.openrouter} state={openrouter}
+        label="OpenRouter" placeholder="sk-or-v1-..."
+        update={setOpenrouter} locked={running || taskLocked} />
+    </>} chat={conversation} taskId={taskActive ? task.id : undefined}
     openAgent={() => { setMode('agent'); selectSection('workspace') }}
     history={<AgentHistoryPanel api={api.agent} />} />
 }
