@@ -114,8 +114,20 @@ export type Decision = z.infer<typeof decisionSchema>
 
 export function parseDecision(raw: string): Decision | undefined {
   if (raw.length > 12_000) return
+
+  let normalized = raw.trim()
+  if (!normalized) return
+
+  const fence = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(normalized)
+  if (fence) normalized = fence[1].trim()
+
+  if (normalized.length > 12_000) return
+
+  // Do not extract arbitrary JSON from prose: it may hide a second decision.
+  if (!normalized.startsWith('{') || !normalized.endsWith('}')) return
+
   try {
-    const result = decisionSchema.safeParse(JSON.parse(raw))
+    const result = decisionSchema.safeParse(JSON.parse(normalized))
     if (result.success) return result.data
   } catch { /* Invalid JSON is a recoverable model response. */ }
 }

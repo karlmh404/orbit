@@ -14,6 +14,7 @@ export class ProviderError extends Error {
     public code: string,
     message: string,
     public status?: number,
+    public retryAfterMs?: number,
   ) {
     super(message)
     this.name = 'ProviderError'
@@ -66,10 +67,16 @@ export function createGroqProvider(
     }
 
     if (response.status === 429) {
+      const retryAfter = response.headers.get('retry-after')
+      const seconds = retryAfter ? Number(retryAfter) : Number.NaN
+      const retryAfterMs = Number.isFinite(seconds) && seconds >= 0
+        ? seconds * 1000
+        : undefined
       throw new ProviderError(
         'rate_limit_exceeded',
-        'Groq usage limit reached.',
+        'Groq usage limit reached. Orbit will pause this model briefly.',
         429,
+        retryAfterMs,
       )
     }
 
@@ -193,17 +200,18 @@ export function createIntelligenceRouter(
         const provider = providers[name]
 
         if (provider) {
-          return provider.stream(
-            model, messages, signal, onDelta,
-          )
+          return provider.stream(model, messages, signal, onDelta)
         }
+
+        // Unknown prefixes must never reach ChatGPT or another paid provider.
+        return Promise.reject(new ProviderError(
+          'model_not_found',
+          `Unknown model provider prefix: ${name}.`,
+        ))
       }
 
-      // Existing ChatGPT model IDs remain compatible.
-      // Never silently switch providers after an error.
-      return primary.stream(
-        model, messages, signal, onDelta,
-      )
+      // Legacy ChatGPT model IDs do not contain a provider prefix.
+      return primary.stream(model, messages, signal, onDelta)
     },
   }
 }

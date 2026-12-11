@@ -509,14 +509,14 @@ export function createAgent(deps: Dependencies) {
     if (turn.kind === 'decision') return turn.decision
     if (turn.kind === 'invalid') return
     if (turn.kind === 'authentication' || !deps.available(run.model)) {
-      throw new PauseRun('Reconnect ChatGPT or restore this model in Settings, then resume.')
+      throw new PauseRun('Reconnect or configure the selected model provider in Settings, then resume.')
     }
     if (turn.kind === 'usage_limit') {
-      throw new PauseRun('ChatGPT reported a usage limit. Resume when your account has capacity.')
+      throw new PauseRun('The selected provider reported a usage limit. Resume when capacity is restored.')
     }
     if (turn.kind === 'rate_limit') await delay(1500 * Math.min(session.failures + 1, 3), undefined, { signal })
     await recover(session, signal, turn.kind === 'rate_limit' ? 'rate_limit' : 'model_request',
-      'ChatGPT could not provide the next step. Review the connection if this continues.')
+      'The selected provider could not provide the next step. Review provider status and try again.')
     return null
   }
 
@@ -1509,7 +1509,7 @@ export function createAgent(deps: Dependencies) {
         const decision = await nextDecision(session, signal)
         if (decision === null) continue
         if (!decision) {
-          await recover(session, signal, 'invalid_model_response', 'ChatGPT returned an invalid structured decision.')
+          await recover(session, signal, 'invalid_model_response', 'The selected model returned an invalid structured decision.')
           continue
         }
         if (!session.run.criteria.length && decision.kind !== 'plan' && decision.kind !== 'pause' && decision.kind !== 'fail') {
@@ -1519,7 +1519,9 @@ export function createAgent(deps: Dependencies) {
         switch (decision.kind) {
           case 'plan':
             if (session.run.criteria.length) {
-              await recover(session, signal, 'criteria_changed', 'Completion criteria are fixed after planning.')
+              session.run.plan = decision.steps.map((step) => clean(step, 180))
+              log(session, 'state', 'A repeated plan updated steps only; completion criteria remain unchanged.')
+              await observe(session, signal)
               break
             }
             if (
@@ -1776,7 +1778,7 @@ export function createAgent(deps: Dependencies) {
     ): AgentReply {
       if (disposed || (current && !terminalRun(current.run.status))) return refuse('Stop or finish the existing task before starting another.')
       if (
-        /^(groq|gemini|openrouter):/.test(input.model) &&
+        /^(groq|gemini|openrouter|auto):/.test(input.model) &&
         /^\s*\[memory(?::|\])/i.test(input.objective)
       ) {
         return refuse('External API providers currently support public tasks only. Choose ChatGPT for personal memory.')

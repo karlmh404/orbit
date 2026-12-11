@@ -25,12 +25,22 @@ import { registerAgentIpc } from './agent/ipc'
 import { createAgentEnvironment } from './agent/registry'
 import { createWorkspace } from './browser/workspace'
 import type { BrowserShortcut } from '../shared/browser'
+import { createAutoProvider, AUTO_MODEL } from './providers/auto'
 
 app.setName('Orbit')
 // Chromium does not auto-select Secret Service on Hyprland.
 if (process.platform === 'linux' && process.env.XDG_CURRENT_DESKTOP?.toLowerCase().split(':').includes('hyprland') &&
     !app.commandLine.hasSwitch('password-store')) {
   app.commandLine.appendSwitch('password-store', 'gnome-libsecret')
+}
+// Disable Vulkan on Wayland to avoid initialization incompatibility, but retain other GPU acceleration paths.
+if (process.platform === 'linux' &&
+    process.env.XDG_SESSION_TYPE?.toLowerCase() === 'wayland') {
+  // Chromium's Wayland Vulkan integration is unreliable on some Hyprland/NVIDIA
+  // combinations. Disable Vulkan only; retain other GPU acceleration paths.
+  if (!app.commandLine.hasSwitch('disable-vulkan')) {
+    app.commandLine.appendSwitch('disable-vulkan')
+  }
 }
 
 async function start() {
@@ -108,11 +118,24 @@ async function start() {
     gemini.initialize(),
     openrouter.initialize(),
   ])
+  const auto = createAutoProvider(() => [
+    ...groq.snapshot().models.map((item, index) => ({
+      slug: item.slug,
+      priority: index,
+      provider: groq.provider,
+    })),
+    ...openrouter.snapshot().models.map((item, index) => ({
+      slug: item.slug,
+      priority: 100 + index,
+      provider: openrouter.provider,
+    })),
+  ])
   const agentProvider = createIntelligenceRouter(
     provider, {
       groq: groq.provider,
       gemini: gemini.provider,
       openrouter: openrouter.provider,
+      'auto': auto,
     },
   )
   const account = createAccount(client, provider, encryption.isAvailable,
@@ -204,15 +227,17 @@ async function start() {
     store: appHistory(app.getPath('userData')),
     available(model) {
       const session = account.snapshot()
+
+      if (model === AUTO_MODEL) {
+        return !account.chatBusy() && !session.busy && auto.available()
+      }
       for (const [id, service] of Object.entries(externalAccounts)) {
         if (model.startsWith(`${id}:`)) {
-          return !account.chatBusy() &&
-            !session.busy && service.available(model)
+          return !account.chatBusy() && !session.busy && service.available(model)
         }
       }
       if (isGroqModel(model)) {
-        return !account.chatBusy() &&
-          !session.busy && groq.available(model)
+        return !account.chatBusy() && !session.busy && groq.available(model)
       }
       return session.sharing && !session.busy && !account.chatBusy() &&
         session.models.some(({ slug }) => slug === model)
@@ -246,9 +271,18 @@ async function start() {
     available(model) {
       const session = account.snapshot()
 
-      return session.sharing &&
-        !session.busy &&
-        !account.chatBusy() &&
+      if (model === AUTO_MODEL) {
+        return !account.chatBusy() && !session.busy && auto.available()
+      }
+      for (const [id, service] of Object.entries(externalAccounts)) {
+        if (model.startsWith(`${id}:`)) {
+          return !account.chatBusy() && !session.busy && service.available(model)
+        }
+      }
+      if (isGroqModel(model)) {
+        return !account.chatBusy() && !session.busy && groq.available(model)
+      }
+      return session.sharing && !session.busy && !account.chatBusy() &&
         session.models.some(({ slug }) => slug === model)
     },
   })

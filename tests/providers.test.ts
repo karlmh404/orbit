@@ -179,4 +179,15 @@ describe('Intelligence router', () => {
 
     expect(chatgpt.stream).not.toHaveBeenCalled()
   })
+
+  it('rejects unknown provider prefixes without falling back to ChatGPT', async () => {
+    const chatgpt = mockProvider('ChatGPT')
+    const router = createIntelligenceRouter(chatgpt, {})
+
+    await expect(router.stream(
+      'unknown:private/model', [], signal, () => {},
+    )).rejects.toMatchObject({ code: 'model_not_found' })
+
+    expect(chatgpt.stream).not.toHaveBeenCalled()
+  })
 })

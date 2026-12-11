@@ -149,8 +149,14 @@ export function createAutoProvider(
               error.code === 'rate_limit_exceeded'
             )
 
+          const retryAfter = error instanceof ProviderError
+            ? error.retryAfterMs
+            : undefined
+
           entry.cooldownUntil = clock() +
-            (limited ? 60_000 : 15_000)
+            (limited
+              ? Math.min(Math.max(retryAfter ?? 60_000, 1_000), 5 * 60_000)
+              : 15_000)
         }
       }
 

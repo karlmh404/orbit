@@ -129,4 +129,20 @@ describe('Application preparation', () => {
       submit: true,
     }))).toBeUndefined()
   })
+
+  it('accepts a harmless Markdown JSON fence', () => {
+    const result = parseDecision('```json\n' + JSON.stringify({
+      kind: 'application_draft',
+      letter: 'I am applying for this role.',
+      strengths: ['Software engineering'],
+      unknowns: [],
+    }) + '\n```')
+
+    expect(result?.kind).toBe('application_draft')
+  })
+
+  it('rejects JSON embedded in ambiguous prose', () => {
+    expect(parseDecision('Here is the decision:\n{"kind":"pause","reason":"captcha"}'))
+      .toBeUndefined()
+  })
 })

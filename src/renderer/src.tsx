@@ -53,6 +53,9 @@ function App() {
       !!gemini?.models.length ||
       !!openrouter?.models.length,
     models: [
+      ...((groq?.models.length || openrouter?.models.length)
+        ? [{ slug: 'auto:free', displayName: 'Auto — Free (public tasks)' }]
+        : []),
       ...(groq?.models ?? []),
       ...(gemini?.models ?? []),
       ...(openrouter?.models ?? []),

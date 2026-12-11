@@ -92,10 +92,16 @@ export function createCompatibleProvider(
     }
 
     if (response.status === 429) {
+      const retryAfter = response.headers.get('retry-after')
+      const seconds = retryAfter ? Number(retryAfter) : Number.NaN
+      const retryAfterMs = Number.isFinite(seconds) && seconds >= 0
+        ? seconds * 1000
+        : undefined
       throw new ProviderError(
         'rate_limit_exceeded',
-        `${config.label} usage limit reached.`,
+        `${config.label} usage limit reached. Orbit will pause this model briefly.`,
         429,
+        retryAfterMs,
       )
     }
 

@@ -11,3 +11,9 @@ coverage/
 *.log
 private/
 userdata/
+/release/
+/pkg/
+/srcdir/
+/*.pkg.tar.zst
+/*.pkg.tar.zst.sha256
+.vitest/

@@ -63,7 +63,7 @@ export function AgentPanel({ api, task, account, model, selectModel, chatRunning
   const live = task && !terminalRun(task.status)
   const locked = live && task.status !== 'paused'
   const nativeProcedure =
-    /^\\s*\\[(learn|replay)-procedure\\]/i.test(objective)
+    /^\s*\[(learn|replay)-procedure\]/i.test(objective)
 
   const ready =
     !chatRunning &&
