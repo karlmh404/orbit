@@ -614,3 +614,189 @@ textarea { min-width: 0; flex: 1; min-height: 49px; max-height: 135px; padding: 
   opacity: .7;
   line-height: 1.5;
 }
+
+
+/* Orbit research reports */
+
+.orbit-research-report {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px;
+  margin: 10px 0;
+  border: 1px solid
+    color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.orbit-report-heading,
+.orbit-report-source,
+.orbit-report-finding > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.orbit-report-heading,
+.orbit-report-source {
+  justify-content: space-between;
+}
+
+.orbit-report-heading h3,
+.orbit-report-section h4 {
+  margin: 3px 0;
+}
+
+.orbit-report-kicker,
+.orbit-report-note,
+.orbit-report-metrics span,
+.orbit-report-source small {
+  font-size: 11px;
+  opacity: .72;
+  line-height: 1.5;
+}
+
+.orbit-report-objective {
+  margin: 0;
+  line-height: 1.6;
+}
+
+.orbit-report-status {
+  font-size: 11px;
+  text-transform: capitalize;
+}
+
+.orbit-report-status[data-status="completed"] {
+  color: #22a06b;
+}
+
+.orbit-report-status[data-status="partial"] {
+  color: #c49335;
+}
+
+.orbit-report-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.orbit-report-metrics > div {
+  padding: 9px;
+  border-radius: 8px;
+  background:
+    color-mix(in srgb, currentColor 5%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.orbit-report-metrics strong {
+  font-size: 21px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.orbit-report-progress {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 8px;
+  background:
+    color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.orbit-report-progress > div {
+  height: 100%;
+  border-radius: inherit;
+  background: #22a06b;
+}
+
+.orbit-report-note,
+.orbit-report-feedback {
+  margin: 0;
+}
+
+.orbit-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.orbit-report-actions button,
+.orbit-report-source button {
+  font-size: 11px;
+  padding: 7px 10px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid
+    color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.orbit-report-actions button:hover,
+.orbit-report-source button:hover {
+  background:
+    color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.orbit-report-section {
+  display: grid;
+  gap: 10px;
+}
+
+.orbit-report-section ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.orbit-report-finding,
+.orbit-report-source {
+  padding-top: 10px;
+  border-top: 1px solid
+    color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.orbit-report-finding > header strong {
+  flex: 1;
+}
+
+.orbit-report-finding-state {
+  font-size: 10px;
+  color: #c49335;
+}
+
+.orbit-report-finding-state[data-covered="true"] {
+  color: #22a06b;
+}
+
+.orbit-report-excerpt {
+  margin-top: 10px;
+}
+
+.orbit-report-excerpt blockquote {
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  border-left: 2px solid
+    color-mix(in srgb, currentColor 20%, transparent);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.orbit-research-report a {
+  color: inherit;
+  font-size: 11px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.orbit-report-source > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.orbit-report-source button {
+  flex-shrink: 0;
+}

@@ -1,3 +1,4 @@
+import { ResearchReportPanel, shouldShowResearchReport } from './research-report'
 import { useEffect, useState } from 'react'
 import { CheckCircle2, CirclePause, ListChecks, Play, Square } from 'lucide-react'
 import type { AgentAPI, AgentBudgets, AgentEvent, AgentReply, AgentRun, RunSummary } from '../../shared/agent'
@@ -127,9 +128,13 @@ export function AgentPanel({ api, task, account, model, selectModel, chatRunning
         {task.result && <section className="agent-result" aria-label="Final result">
           <h3>{task.status === 'completed' && <CheckCircle2 size={17} />} Final result</h3>
           <p>{task.result}</p>
-          {task.evidence.map(({ criterion, excerpt, source }, index) => <blockquote key={index}>
+          {
+  shouldShowResearchReport(task)
+    ? <ResearchReportPanel key={task.id} task={task} />
+    : (task.evidence.map(({ criterion, excerpt, source }, index) => <blockquote key={index}>
             <strong>{criterion}</strong><p>{excerpt}</p><small>{source}</small>
-          </blockquote>)}
+          </blockquote>))
+}
         </section>}
       </div>}
       {!live && <form className="agent-form" onSubmit={(event) => {
