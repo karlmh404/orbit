@@ -69,6 +69,14 @@ export function openScheduler(root: string) {
     CREATE INDEX IF NOT EXISTS campaigns_due
       ON campaigns(enabled, next_run_at);
 
+    CREATE TABLE IF NOT EXISTS campaign_retries (
+      campaign_id TEXT PRIMARY KEY
+        REFERENCES campaigns(id) ON DELETE CASCADE,
+      attempts INTEGER NOT NULL
+        CHECK (attempts BETWEEN 1 AND 2),
+      due_at INTEGER
+    );
+
     CREATE TABLE IF NOT EXISTS campaign_runs (
       id TEXT PRIMARY KEY,
       campaign_id TEXT NOT NULL
@@ -82,6 +90,11 @@ export function openScheduler(root: string) {
 
     CREATE INDEX IF NOT EXISTS campaign_runs_history
       ON campaign_runs(campaign_id, started_at);
+
+    CREATE TABLE IF NOT EXISTS campaign_recovery_blocks (
+      run_id TEXT PRIMARY KEY
+        REFERENCES campaign_runs(id) ON DELETE CASCADE
+    );
 
     CREATE UNIQUE INDEX IF NOT EXISTS scheduler_single_run
       ON campaign_runs(status)
@@ -120,6 +133,14 @@ export function openScheduler(root: string) {
         : Number(row.last_run_at),
       createdAt: Number(row.created_at),
       updatedAt: Number(row.updated_at),
+
+      ...(row.retry_at == null ? {} : {
+        retryAt: Number(row.retry_at),
+      }),
+
+      ...(row.retry_attempts == null ? {} : {
+        retryAttempts: Number(row.retry_attempts),
+      }),
     }
   }
 
@@ -145,7 +166,13 @@ export function openScheduler(root: string) {
 
   function get(id: string): Campaign | undefined {
     const row = db.prepare(`
-      SELECT * FROM campaigns WHERE id = ?
+      SELECT c.*,
+        r.due_at AS retry_at,
+        r.attempts AS retry_attempts
+      FROM campaigns c
+      LEFT JOIN campaign_retries r
+        ON r.campaign_id = c.id
+      WHERE c.id = ?
     `).get(idSchema.parse(id))
 
     return row ? project(row) : undefined
@@ -153,8 +180,13 @@ export function openScheduler(root: string) {
 
   function list(): Campaign[] {
     return db.prepare(`
-      SELECT * FROM campaigns
-      ORDER BY created_at DESC
+      SELECT c.*,
+        r.due_at AS retry_at,
+        r.attempts AS retry_attempts
+      FROM campaigns c
+      LEFT JOIN campaign_retries r
+        ON r.campaign_id = c.id
+      ORDER BY c.created_at DESC
     `).all().map(project)
   }
 
@@ -172,7 +204,12 @@ export function openScheduler(root: string) {
       throw new Error('Campaign not found.')
     }
 
-    const configuration = JSON.stringify(input)
+    const configuration = JSON.stringify({
+      ...input,
+      retryInterruptedResearch:
+        input.retryInterruptedResearch ??
+        previous?.retryInterruptedResearch,
+    })
 
     let next = now + intervalMilliseconds[input.interval]
 
@@ -184,7 +221,10 @@ export function openScheduler(root: string) {
       next = previous.nextRunAt
     }
 
-    db.prepare(`
+    db.exec('BEGIN IMMEDIATE')
+
+    try {
+      db.prepare(`
       INSERT INTO campaigns (
         id, configuration, enabled,
         next_run_at, last_run_at,
@@ -209,17 +249,42 @@ export function openScheduler(root: string) {
       now,
     )
 
-    return get(id)!
+      db.prepare(`
+        DELETE FROM campaign_retries
+        WHERE campaign_id = ?
+      `).run(id)
+
+      const saved = get(id)!
+
+      db.exec('COMMIT')
+
+      return saved
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
   }
 
   function due(now = Date.now()): Campaign[] {
     timestampSchema.parse(now)
 
     return db.prepare(`
-      SELECT * FROM campaigns
-      WHERE enabled = 1 AND next_run_at <= ?
-      ORDER BY next_run_at ASC
-    `).all(now).map(project)
+      SELECT c.*,
+        r.due_at AS retry_at,
+        r.attempts AS retry_attempts
+      FROM campaigns c
+      LEFT JOIN campaign_retries r
+        ON r.campaign_id = c.id
+      WHERE c.enabled = 1
+        AND (
+          c.next_run_at <= ?
+          OR r.due_at <= ?
+        )
+      ORDER BY MIN(
+        c.next_run_at,
+        COALESCE(r.due_at, c.next_run_at)
+      ) ASC
+    `).all(now, now).map(project)
   }
 
   function active(): CampaignRun | undefined {
@@ -247,7 +312,13 @@ export function openScheduler(root: string) {
       if (
         !campaign ||
         !campaign.enabled ||
-        campaign.nextRunAt > now ||
+        (
+          campaign.nextRunAt > now &&
+          (
+            campaign.retryAt === undefined ||
+            campaign.retryAt > now
+          )
+        ) ||
         active()
       ) {
         db.exec('COMMIT')
@@ -256,11 +327,35 @@ export function openScheduler(root: string) {
 
       const runId = randomUUID()
 
-      const next = nextCampaignTime(
-        campaign.nextRunAt,
-        now,
-        campaign.interval,
-      )
+      const isRetry =
+        campaign.nextRunAt > now &&
+        campaign.retryAt !== undefined &&
+        campaign.retryAt <= now
+
+      const next = isRetry
+        ? campaign.nextRunAt
+        : nextCampaignTime(
+            campaign.nextRunAt,
+            now,
+            campaign.interval,
+          )
+
+      if (isRetry) {
+        // Consume the pending retry, but retain the
+        // attempt counter across interrupted runs.
+        db.prepare(`
+          UPDATE campaign_retries
+          SET due_at = NULL
+          WHERE campaign_id = ?
+        `).run(campaign.id)
+      } else {
+        // A new regular cycle has its own recovery
+        // allowance. An overdue regular run wins.
+        db.prepare(`
+          DELETE FROM campaign_retries
+          WHERE campaign_id = ?
+        `).run(campaign.id)
+      }
 
       db.prepare(`
         INSERT INTO campaign_runs (
@@ -326,18 +421,107 @@ export function openScheduler(root: string) {
     ).changes) === 1
   }
 
+  function suppressRecovery(runId: string): void {
+    db.prepare(`
+      INSERT INTO campaign_recovery_blocks (run_id)
+      SELECT id FROM campaign_runs
+      WHERE id = ? AND status = 'running'
+      ON CONFLICT(run_id) DO NOTHING
+    `).run(idSchema.parse(runId))
+  }
+
   function recoverInterrupted(
     now = Date.now(),
+    allowRecovery = false,
   ): number {
     timestampSchema.parse(now)
 
-    return Number(db.prepare(`
-      UPDATE campaign_runs
-      SET status = 'interrupted',
-          ended_at = MAX(started_at, ?),
-          result = 'Orbit stopped before the task completed.'
-      WHERE status = 'running'
-    `).run(now).changes)
+    db.exec('BEGIN IMMEDIATE')
+
+    try {
+      const interrupted = active()
+
+      const count = Number(db.prepare(`
+        UPDATE campaign_runs
+        SET status = 'interrupted',
+            ended_at = MAX(started_at, ?),
+            result = 'Orbit stopped before the task completed.'
+        WHERE status = 'running'
+      `).run(now).changes)
+
+      const recoveryBlocked = interrupted
+        ? !!db.prepare(`
+            SELECT run_id FROM campaign_recovery_blocks
+            WHERE run_id = ?
+          `).get(interrupted.id)
+        : false
+
+      if (
+        allowRecovery &&
+        interrupted &&
+        count === 1 &&
+        !recoveryBlocked
+      ) {
+        const campaign = get(interrupted.campaignId)
+
+        if (
+          campaign?.enabled &&
+          campaign.retryInterruptedResearch &&
+          campaign.updatedAt <= interrupted.startedAt
+        ) {
+          const attempts = campaign.retryAttempts ?? 0
+
+          const delays = [
+            5 * 60 * 1000,
+            15 * 60 * 1000,
+          ]
+
+          const delay = delays[attempts]
+
+          if (delay !== undefined) {
+            const retryAt = now + delay
+
+            if (
+              Number.isSafeInteger(retryAt) &&
+              retryAt < campaign.nextRunAt
+            ) {
+              db.prepare(`
+                INSERT INTO campaign_retries (
+                  campaign_id, attempts, due_at
+                )
+                VALUES (?, ?, ?)
+                ON CONFLICT(campaign_id)
+                DO UPDATE SET
+                  attempts = excluded.attempts,
+                  due_at = excluded.due_at
+              `).run(
+                campaign.id,
+                attempts + 1,
+                retryAt,
+              )
+
+              db.prepare(`
+                UPDATE campaign_runs
+                SET result = ?
+                WHERE id = ?
+              `).run(
+                'Interrupted research. Recovery attempt ' +
+                (attempts + 1) +
+                ' scheduled.',
+                interrupted.id,
+              )
+            }
+          }
+        }
+      }
+
+      db.exec('COMMIT')
+
+      return count
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
   }
 
   function history(
@@ -365,16 +549,34 @@ export function openScheduler(root: string) {
     idSchema.parse(id)
     timestampSchema.parse(now)
 
-    return Number(db.prepare(`
-      UPDATE campaigns
-      SET next_run_at = ?
-      WHERE id = ?
-        AND enabled = 1
-        AND NOT EXISTS (
-          SELECT 1 FROM campaign_runs
-          WHERE status = 'running'
-        )
-    `).run(now, id).changes) === 1
+    db.exec('BEGIN IMMEDIATE')
+
+    try {
+      const changed = Number(db.prepare(`
+        UPDATE campaigns
+        SET next_run_at = ?
+        WHERE id = ?
+          AND enabled = 1
+          AND NOT EXISTS (
+            SELECT 1 FROM campaign_runs
+            WHERE status = 'running'
+          )
+      `).run(now, id).changes) === 1
+
+      if (changed) {
+        db.prepare(`
+          DELETE FROM campaign_retries
+          WHERE campaign_id = ?
+        `).run(id)
+      }
+
+      db.exec('COMMIT')
+
+      return changed
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
   }
 
   function collect(
@@ -459,6 +661,19 @@ export function openScheduler(root: string) {
     }
   }
 
+  function knownLeadURLs(
+    campaignId: string,
+  ): string[] {
+    return db.prepare(`
+      SELECT url FROM campaign_leads
+      WHERE campaign_id = ?
+      ORDER BY discovered_at DESC, id ASC
+      LIMIT 30
+    `).all(
+      idSchema.parse(campaignId)
+    ).map(row => String(row.url))
+  }
+
   function leads(limit = 100): CampaignLead[] {
     const bounded = z.number()
       .int().min(1).max(500).parse(limit)
@@ -526,9 +741,11 @@ export function openScheduler(root: string) {
     linkAgent,
     finish,
     recoverInterrupted,
+    suppressRecovery,
     history,
     runNow,
     collect,
+    knownLeadURLs,
     leads,
     reviewLead,
     remove,

@@ -119,6 +119,8 @@ export function registerSchedulerIpc(
         model: campaign.model,
         interval: campaign.interval,
         enabled: input.enabled,
+        retryInterruptedResearch:
+          campaign.retryInterruptedResearch,
         actions: campaign.actions,
         minutes: campaign.minutes,
       }

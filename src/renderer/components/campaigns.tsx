@@ -35,6 +35,7 @@ function emptyCampaign(model: string): CampaignInput {
 
     // Explicitly enable scheduling after configuration.
     enabled: false,
+    retryInterruptedResearch: false,
 
     actions: 40,
     minutes: 8,
@@ -54,6 +55,8 @@ function editCampaign(
     model: campaign.model,
     interval: campaign.interval,
     enabled: campaign.enabled,
+    retryInterruptedResearch:
+      campaign.retryInterruptedResearch ?? false,
     actions: campaign.actions,
     minutes: campaign.minutes,
   }
@@ -544,6 +547,30 @@ export function CampaignsPanel({
             Enable recurring research
           </label>
 
+          <label className="application-checkbox">
+            <input
+              type="checkbox"
+              checked={
+                form.retryInterruptedResearch ?? false
+              }
+              onChange={event => update({
+                retryInterruptedResearch:
+                  event.target.checked,
+              })}
+            />
+            Recover interrupted research
+          </label>
+
+          <small style={{
+            opacity: 0.72,
+            lineHeight: 1.5,
+          }}>
+            Restart interrupted read-only research
+            after reopening Orbit. Up to two recovery
+            attempts per scheduled execution.
+            Cancelled tasks are not retried.
+          </small>
+
           {form.enabled &&
             <label className="application-checkbox">
               <input
@@ -621,12 +648,28 @@ export function CampaignsPanel({
               {' '}{campaign.minutes} min
             </strong>
 
-            <span>Next execution</span>
+            <span>Next regular execution</span>
             <strong>
               {campaign.enabled
                 ? formatDate(campaign.nextRunAt)
                 : 'Disabled'}
             </strong>
+
+            <span>Crash recovery</span>
+            <strong>
+              {!campaign.retryInterruptedResearch
+                ? 'Off'
+                : 'Enabled'}
+            </strong>
+
+            {campaign.enabled &&
+              campaign.retryAt !== undefined && <>
+                <span>Next recovery attempt</span>
+                <strong>
+                  {formatDate(campaign.retryAt)}
+                  {' '}({campaign.retryAttempts ?? 1}/2)
+                </strong>
+              </>}
 
             <span>Last execution</span>
             <strong>

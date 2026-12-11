@@ -48,7 +48,7 @@ export function createScheduler(
   let ticking = false
   let timer: ReturnType<typeof setInterval> | undefined
 
-  db.recoverInterrupted(now())
+  db.recoverInterrupted(now(), true)
 
   function reconcile() {
     const active = db.active()
@@ -123,6 +123,7 @@ export function createScheduler(
       task.status === 'paused' ||
       task.status === 'awaiting_approval'
     ) {
+      db.suppressRecovery(active.id)
       dependencies.agent.command(task.id, 'stop')
     }
   }
@@ -157,7 +158,10 @@ export function createScheduler(
 
       try {
         const result = dependencies.agent.start({
-          objective: buildCampaignObjective(campaign),
+          objective: buildCampaignObjective(
+            campaign,
+            db.knownLeadURLs(campaign.id),
+          ),
           model: campaign.model,
           allowedHosts: [],
           budgets: {
@@ -258,6 +262,8 @@ export function createScheduler(
       terminalRun(task.status)
     ) return false
 
+    db.suppressRecovery(active.id)
+
     return dependencies.agent.command(
       task.id, 'stop',
     ).ok
@@ -301,6 +307,8 @@ export function createScheduler(
       const active = db.active()
 
       if (active) {
+        db.suppressRecovery(active.id)
+
         const task = dependencies.agent.snapshot()
 
         if (
