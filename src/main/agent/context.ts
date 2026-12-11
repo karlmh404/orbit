@@ -138,7 +138,9 @@ export function modelContext(run: AgentRun, registry: ToolRegistry, records: Obs
         'Do not include personal data in search queries or URLs.',
         'Memory access does not authorize file uploads or submissions.',
         'If required information is unavailable, report it honestly.',
-      ].join('\n') : '') + '\nTOOLS ' + JSON.stringify(registry.describe()) },
+      ].join('\n') : '') + '\nTOOLS ' + JSON.stringify(registry.describePhase(
+        first ? 'plan' : research ? 'research' : 'navigate'
+      )) },
     { role: 'user', content: JSON.stringify({ objective: clean(run.objective, 8000), phase: first ? 'plan' : 'act',
       plan: run.plan, criteria: run.criteria, allowedHosts: run.allowedHosts, remainingActions: run.budgets.actions - run.actions }) },
     ...(memory ? [{

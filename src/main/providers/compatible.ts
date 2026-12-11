@@ -106,11 +106,19 @@ export function createCompatibleProvider(
     }
 
     if (!response.ok) {
-      throw new ProviderError(
-        'provider_error',
-        `${config.label} request failed (${response.status}).`,
-        response.status,
-      )
+      let safeCode = 'provider_error'
+      let message = `${config.label} request failed (${response.status}).`
+      if (response.status === 400 || response.status === 422) {
+        safeCode = 'unsupported_parameter'
+        message = `${config.label} rejected request parameters. Orbit will retry with a simpler JSON request.`
+      } else if (response.status === 413) {
+        safeCode = 'context_limit_exceeded'
+        message = 'The provider context exceeded its request limit.'
+      } else if (response.status >= 500) {
+        safeCode = 'provider_unavailable'
+        message = `${config.label} is temporarily unavailable.`
+      }
+      throw new ProviderError(safeCode, message, response.status, undefined, kind)
     }
 
     return response.json()
@@ -197,11 +205,22 @@ export function createCompatibleProvider(
         }),
       }
 
-      const result = await request(
-        '/chat/completions',
-        signal,
-        body,
-      ) as {
+      let result: unknown
+      try {
+        result = await request('/chat/completions', signal, body)
+      } catch (error) {
+        if (error instanceof ProviderError && error.code === 'unsupported_parameter') {
+          result = await request('/chat/completions', signal, {
+            model: id,
+            messages: body.messages,
+            stream: false,
+            max_tokens: 4096,
+          })
+        } else {
+          throw error
+        }
+      }
+      const parsed = result as {
         choices?: {
           message?: { content?: string }
           finish_reason?: string
@@ -210,7 +229,7 @@ export function createCompatibleProvider(
 
       signal.throwIfAborted()
 
-      const choice = result.choices?.[0]
+      const choice = parsed.choices?.[0]
       const text = choice?.message?.content
 
       if (choice?.finish_reason === 'length' ||

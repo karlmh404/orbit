@@ -10,6 +10,7 @@ import { browserArguments } from '../src/main/browser/schemas'
 import type { ModelMessage } from '../src/main/model-provider'
 import { historyRecord } from '../src/main/agent/history'
 import { authorize, createScope } from '../src/main/agent/permissions'
+import { ProviderError } from '../src/main/providers/groq'
 
 const fixture = 'http://127.0.0.1:4179/'
 const objective = `Navigate to ${fixture} and enter Orbit Autonomous Agent. Select South, click Apply locally, and verify: "Applied Orbit Autonomous Agent / South".`
@@ -27,7 +28,7 @@ const fill = action('browser.type', { ref: makeRef(1), text: 'Orbit Autonomous A
 const select = action('browser.select', { ref: makeRef(2), label: 'South' })
 const click = action('browser.click', { ref: makeRef(3) })
 const verify = (observation = 4, excerpt = success) => ({ kind: 'complete', evidence: [{ criterion: 1, observation, excerpt }] })
-type Turn = object | string | ((signal: AbortSignal, messages: ModelMessage[]) => Promise<object>)
+type Turn = object | string | Error | ((signal: AbortSignal, messages: ModelMessage[]) => Promise<object>)
 
 function setup(turns: Turn[], execute?: (name: BrowserCommand, count: number, args: unknown, web: { url: string; set(url: string): void }) => ToolResult | undefined,
   reader?: typeof import('../src/main/agent/deep-research').readPublicSources,
@@ -53,6 +54,7 @@ function setup(turns: Turn[], execute?: (name: BrowserCommand, count: number, ar
   })
   const stream = vi.fn(async (_model: string, messages: ModelMessage[], signal: AbortSignal) => {
     const turn = turns.shift() ?? { kind: 'fail', reason: 'insufficient_evidence' }
+    if (turn instanceof Error) throw turn
     const value = typeof turn === 'function' ? await turn(signal, messages) : turn
     return { text: typeof value === 'string' ? value : JSON.stringify(value) }
   })
@@ -223,6 +225,27 @@ describe('bounded browser agent', () => {
     planted.setPage(success)
     planted.start({ recoveries: 1 })
     expect((await planted.finished()).result).toMatch(/could not be verified/)
+  })
+
+  it('pauses on exhausted free-provider cooldown without re-observing unchanged browser state', async () => {
+    const test = setup([
+      plan,
+      go,
+      new ProviderError(
+        'all_models_cooling',
+        'All eligible free models are cooling down. Wait before retrying.',
+        429,
+        60_000,
+        'auto:free',
+        'groq:openai/gpt-oss-20b',
+        true,
+      ),
+    ])
+    test.start()
+    await vi.waitFor(() => expect(test.agent.snapshot()?.status).toBe('paused'))
+    expect(test.agent.snapshot()?.pausedReason).toMatch(/cooling down/i)
+    expect(test.trail.filter(tool => tool === 'browser.observe')).toHaveLength(1)
+    expect(test.agent.snapshot()?.providerAttempts).toBeGreaterThanOrEqual(1)
   })
 })
 

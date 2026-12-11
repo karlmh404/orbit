@@ -15,6 +15,9 @@ export class ProviderError extends Error {
     message: string,
     public status?: number,
     public retryAfterMs?: number,
+    public provider?: string,
+    public model?: string,
+    public attemptedFallback = false,
   ) {
     super(message)
     this.name = 'ProviderError'
@@ -81,11 +84,19 @@ export function createGroqProvider(
     }
 
     if (!response.ok) {
-      throw new ProviderError(
-        'provider_error',
-        `Groq request failed (${response.status}).`,
-        response.status,
-      )
+      let safeCode = 'provider_error'
+      let message = `Groq request failed (${response.status}).`
+      if (response.status === 400 || response.status === 422) {
+        safeCode = 'unsupported_parameter'
+        message = 'Groq rejected request parameters. Orbit will retry with a simpler JSON request.'
+      } else if (response.status === 413) {
+        safeCode = 'context_limit_exceeded'
+        message = 'The provider context exceeded its request limit.'
+      } else if (response.status >= 500) {
+        safeCode = 'provider_unavailable'
+        message = 'Groq is temporarily unavailable.'
+      }
+      throw new ProviderError(safeCode, message, response.status, undefined, 'groq')
     }
 
     return response.json()
@@ -144,21 +155,32 @@ export function createGroqProvider(
         content: message.content,
       }))
 
-      const result = await request(
-        '/chat/completions',
-        signal,
-        {
-          model: id,
-          messages: input,
-          stream: false,
-          reasoning_effort: 'low',
-          temperature: 0.1,
-          max_completion_tokens: 2048,
-          response_format: {
-            type: 'json_object',
-          },
-        },
-      ) as {
+      const body = {
+        model: id,
+        messages: input,
+        stream: false,
+        reasoning_effort: 'low',
+        temperature: 0.1,
+        max_completion_tokens: 2048,
+        response_format: { type: 'json_object' },
+      }
+      let result: unknown
+      try {
+        result = await request('/chat/completions', signal, body)
+      } catch (error) {
+        if (error instanceof ProviderError && error.code === 'unsupported_parameter') {
+          result = await request('/chat/completions', signal, {
+            model: id,
+            messages: input,
+            stream: false,
+            temperature: 0.1,
+            max_completion_tokens: 2048,
+          })
+        } else {
+          throw error
+        }
+      }
+      const parsed = result as {
         choices?: {
           message?: { content?: string }
           finish_reason?: string
@@ -167,7 +189,7 @@ export function createGroqProvider(
 
       signal.throwIfAborted()
 
-      const choice = result.choices?.[0]
+      const choice = parsed.choices?.[0]
       const text = choice?.message?.content
 
       if (choice?.finish_reason === 'length' ||

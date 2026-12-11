@@ -30,6 +30,8 @@ export interface RunSummary {
   durationMs?: number
   actions: number
   modelRequests: number
+  providerAttempts?: number
+  contextSize?: number
   failures: number
   recoveries: number
   result?: string

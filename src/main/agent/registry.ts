@@ -54,6 +54,17 @@ export class ToolRegistry {
       name, description, risk, permission, timeoutMs, args: z.toJSONSchema(schema, { unrepresentable: 'any' }),
     }))
   }
+
+  describePhase(phase: 'plan' | 'navigate' | 'research' | 'form' | 'verification' | 'recovery') {
+    const names = new Set(['browser.observe'])
+    if (phase === 'plan') ['browser.navigate', 'browser.search'].forEach(name => names.add(name))
+    if (phase === 'navigate') ['browser.navigate', 'browser.search', 'browser.click', 'browser.scroll'].forEach(name => names.add(name))
+    if (phase === 'research') ['browser.search', 'browser.navigate', 'browser.click', 'browser.scroll'].forEach(name => names.add(name))
+    if (phase === 'form') ['browser.type', 'browser.select', 'browser.click', 'browser.scroll'].forEach(name => names.add(name))
+    if (phase === 'verification') names.add('browser.wait')
+    if (phase === 'recovery') ['browser.wait', 'browser.navigate'].forEach(name => names.add(name))
+    return this.describe().filter((tool: any) => names.has(tool.name))
+  }
 }
 
 const descriptions: Record<BrowserCommand, [string, AgentRisk, number]> = {

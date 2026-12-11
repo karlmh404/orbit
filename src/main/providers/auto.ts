@@ -51,7 +51,9 @@ export function createAutoProvider(
   function retryable(error: unknown) {
     if (error instanceof ProviderError) {
       return error.status === 429 ||
-        error.code === 'rate_limit_exceeded' ||
+        ['rate_limit_exceeded', 'context_limit_exceeded',
+          'provider_unavailable', 'unsupported_parameter',
+          'invalid_response'].includes(error.code) ||
         (error.status !== undefined && error.status >= 500)
     }
 
@@ -102,18 +104,23 @@ export function createAutoProvider(
       )
 
       if (!available.length) {
+        const remainingValues = connected.map(item =>
+          state(item.slug).cooldownUntil - clock()).filter(value => value > 0)
+        const remaining = remainingValues.length
+          ? Math.max(1_000, Math.min(...remainingValues))
+          : 60_000
         throw new ProviderError(
-          'rate_limit_exceeded',
-          'All eligible free models are cooling down.',
+          'all_models_cooling',
+          'All eligible free models are cooling down. Wait before retrying.',
           429,
+          remaining,
         )
       }
 
       let lastError: unknown
 
-      // At most two provider attempts per model decision.
-      // No automatic fallback to paid or ChatGPT models.
-      for (const candidate of available.slice(0, 2)) {
+      // Bounded to eligible free candidates; never includes paid or ChatGPT.
+      for (const candidate of available.slice(0, 5)) {
         signal.throwIfAborted()
 
         const entry = state(candidate.slug)
@@ -140,6 +147,12 @@ export function createAutoProvider(
 
           entry.failures++
           lastError = error
+
+          if (error instanceof ProviderError) {
+            error.provider = error.provider ?? 'auto:free'
+            error.model = candidate.slug
+            error.attemptedFallback = available.indexOf(candidate) > 0
+          }
 
           if (!retryable(error)) throw error
 
@@ -172,7 +185,9 @@ export function createAutoProvider(
     ...provider,
 
     available() {
-      return eligible().length > 0
+      const candidates = eligible()
+      return candidates.length > 0 && candidates.some(item =>
+        state(item.slug).cooldownUntil <= clock())
     },
 
     stats() {

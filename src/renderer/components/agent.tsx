@@ -37,7 +37,8 @@ function Metrics({ task }: { task: RunSummary }) {
   return <div className="agent-metrics">
     <span>{elapsed(task.durationMs ?? (task.endedAt ?? now) - task.startedAt)} elapsed</span>
     <span>{task.actions}{'budgets' in task ? ` / ${(task as AgentRun).budgets.actions}` : ''} actions</span>
-    <span>{task.modelRequests} model calls</span>
+    <span>{task.modelRequests} decisions</span>
+    <span>{task.providerAttempts} provider calls</span>
   </div>
 }
 

@@ -215,4 +215,26 @@ describe('Automatic free provider routing', () => {
 
     expect(provider.stream).not.toHaveBeenCalled()
   })
+
+  it('reports all-model cooldown exhaustion without immediate retry', async () => {
+    let now = 1000
+    const limited = mockProvider('limited')
+    vi.mocked(limited.stream).mockRejectedValueOnce(
+      new ProviderError('rate_limit_exceeded', 'Limited', 429, 5_000),
+    )
+
+    const router = createAutoProvider(() => [{
+      slug: 'groq:openai/gpt-oss-20b',
+      priority: 0,
+      provider: limited,
+    }], () => now)
+
+    await expect(router.stream(AUTO_MODEL, [], signal, () => {})).rejects.toMatchObject({
+      code: 'rate_limit_exceeded',
+    })
+
+    await expect(router.stream(AUTO_MODEL, [], signal, () => {})).rejects.toMatchObject({
+      code: 'all_models_cooling',
+    })
+  })
 })

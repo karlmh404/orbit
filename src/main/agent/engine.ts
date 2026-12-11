@@ -500,23 +500,56 @@ export function createAgent(deps: Dependencies) {
     run.current = 'Planning next action'
     run.modelRequests++
     emit(session)
-    const turn = await requestDecision(deps.provider, run.model,
-      modelContext(run, session.env.registry, session.records, session.last, !run.criteria.length, session.receipts, session.research && {
-        ...researchContext(run, session.research),
-        rankedCandidateCount: rankedSourceURLs(session).length,
-      },
-        deps.memoryContext?.(run.objective)), signal)
-    if (turn.kind === 'decision') return turn.decision
-    if (turn.kind === 'invalid') return
+    const context = modelContext(run, session.env.registry, session.records, session.last, !run.criteria.length, session.receipts, session.research && {
+      ...researchContext(run, session.research),
+      rankedCandidateCount: rankedSourceURLs(session).length,
+    }, deps.memoryContext?.(run.objective))
+    run.contextSize = context.reduce((size, message) => size + message.content.length, 0)
+    const turn = await requestDecision(deps.provider, run.model, context, signal)
+    run.providerAttempts = (run.providerAttempts ?? 0) + (turn.providerAttempts ?? 1)
+    if (turn.kind === 'decision') {
+      if (turn.corrected) log(session, 'error', 'The first model response was malformed; a bounded correction succeeded.', undefined, 'invalid_model_response')
+      return turn.decision
+    }
+    if (turn.kind === 'invalid') {
+      await recover(session, signal, 'invalid_model_response',
+        'The selected model returned invalid structured output. Orbit stopped observation refresh for this provider-only recovery.', false)
+      return null
+    }
+    const diagnostic = turn.diagnostic
+    if (diagnostic) {
+      const details = [
+        diagnostic.provider ?? 'unknown provider',
+        diagnostic.model ?? run.model,
+        diagnostic.status ? `HTTP ${diagnostic.status}` : 'no HTTP status',
+        `code=${diagnostic.code ?? 'provider_error'}`,
+        `${diagnostic.durationMs}ms`,
+        diagnostic.cooldownRemainingMs !== undefined ? `cooldown=${diagnostic.cooldownRemainingMs}ms` : 'cooldown=none',
+        `fallback=${diagnostic.attemptedFallback ? 'attempted' : 'none'}`,
+        `context=${diagnostic.contextSize} chars`,
+      ].join(' | ')
+      log(session, 'error', `Provider request failed: ${details}`,
+        undefined, diagnostic.code ?? 'provider_error')
+    }
     if (turn.kind === 'authentication' || !deps.available(run.model)) {
       throw new PauseRun('Reconnect or configure the selected model provider in Settings, then resume.')
     }
     if (turn.kind === 'usage_limit') {
       throw new PauseRun('The selected provider reported a usage limit. Resume when capacity is restored.')
     }
-    if (turn.kind === 'rate_limit') await delay(1500 * Math.min(session.failures + 1, 3), undefined, { signal })
-    await recover(session, signal, turn.kind === 'rate_limit' ? 'rate_limit' : 'model_request',
-      'The selected provider could not provide the next step. Review provider status and try again.')
+    if (turn.kind === 'cooldown') {
+      const remaining = diagnostic?.cooldownRemainingMs
+      throw new PauseRun(remaining
+        ? `Free providers are cooling down for about ${Math.ceil(remaining / 1000)} seconds. Orbit stopped rapid retries; resume later.`
+        : 'Free providers are temporarily unavailable. Orbit stopped rapid retries; resume later.')
+    }
+    await recover(session, signal,
+      turn.kind === 'context_limit' ? 'context_limit' :
+        turn.kind === 'rate_limit' ? 'rate_limit' : 'model_request',
+      turn.kind === 'context_limit'
+        ? 'The provider context limit was reached. Reduced context recovery is required.'
+        : 'The selected provider could not provide the next step. Review provider status; Orbit did not re-observe the unchanged page.',
+      false)
     return null
   }
 
@@ -1852,7 +1885,9 @@ export function createAgent(deps: Dependencies) {
           : procedureTask
             ? 'native-procedure'
             : input.model,
-        budgets: input.budgets, allowedHosts: scopedInput.allowedHosts, plan: [], criteria: [], actions: 0, modelRequests: 0, failures: 0,
+        budgets: input.budgets, allowedHosts: scopedInput.allowedHosts,
+        plan: [], criteria: [], actions: 0, modelRequests: 0,
+        providerAttempts: 0, contextSize: 0, failures: 0,
         recoveries: 0, startedAt: Date.now(), verified: 0, events: [], evidence: [] }
       const deadline = new AbortController()
       const timer = setTimeout(() => {
